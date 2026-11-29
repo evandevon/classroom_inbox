@@ -2,6 +2,7 @@
 // Every POST is a JSON body with no Content-Type header: a "simple"
 // request, so the browser skips the CORS pre-flight Apps Script can't answer.
 
+import { classesIn, addingClass } from './classes.js';
 import { isInboxUrl } from './links.js';
 
 /** The newest script version, as shipped in apps-script/Classroom-Inbox.gs. */
@@ -68,12 +69,25 @@ export function readConnection(storage = localStorage) {
   }
 }
 
-/** Save the connection where both tools look, keeping every other setting. */
+/** Every class saved on this device (see classes.js). */
+export function readClasses(storage = localStorage) {
+  try {
+    const s = JSON.parse(storage.getItem(SETTINGS_KEY));
+    return classesIn(s || {}).filter(c => isInboxUrl(c.url));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Add the class to this device's list (shared iPads keep several) and make it
+ * the one used last, where both tools look, keeping every other setting.
+ */
 export function saveConnection({ name, url, secret }, storage = localStorage) {
   let s = {};
   try { s = JSON.parse(storage.getItem(SETTINGS_KEY)) || {}; } catch { s = {}; }
   if (!s || typeof s !== 'object' || Array.isArray(s)) s = {};
-  s.teacher = { name, url, secret };
+  Object.assign(s, addingClass(s, { name, url, secret }));
   try {
     storage.setItem(SETTINGS_KEY, JSON.stringify(s));
     return true;

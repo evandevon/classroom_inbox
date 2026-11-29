@@ -14,6 +14,8 @@ Plain HTML, CSS and JS modules. No build step.
 | [PagePal](https://github.com/evandevon/PagePal) | `tool: 'pagepal'` (or no tool, from older PagePal) | `Classroom Inbox › PagePal submissions` (spreadsheet), PDFs in `› Class › Worksheet` |
 | [Word Helper](https://github.com/evandevon/Word_Helper) | `tool: 'word-helper'` | `Classroom Inbox › Word Helper submissions` (spreadsheet), PDFs in `› Class` |
 
+**Shared iPads, several classes.** Joining adds the class to the device's list instead of replacing it, so one iPad set can serve many classes; students choose their class when they send. The list lives in `localStorage['pagepal.settings']`, shared by the join page, PagePal and Word Helper (same website): `classes` is `[{name, url, secret}, …]`, and `teacher` is the class used last (what older versions read). A class is known by its inbox address plus its name. The same `js/classes.js` is used in each tool. Classes are removed in PagePal or Word Helper Settings.
+
 The Google Sheet the script is attached to becomes the home page: its **Tools** tab links to each spreadsheet and folder, with a count and the time of the last arrival.
 
 **Adding a tool:** add one entry to `TOOLS` in `apps-script/Classroom-Inbox.gs` (folder, headings, how a submission becomes a row) and one to `KNOWN_TOOLS` in `js/tools.js` (name, address, icon). The tool sends `{action: 'submit', tool: '<key>', secret, student, className, …}` and reads the connection from `localStorage['pagepal.settings'].teacher`.
@@ -47,6 +49,7 @@ js/teacher.js            Teacher page logic
 js/join.js               Join page logic
 js/links.js              Class link encoding/decoding (pure, unit-tested)
 js/inbox.js              Talking to the inbox; reading/saving pagepal.settings
+js/classes.js            The device's class list (same file in PagePal and Word Helper)
 js/tools.js              Known tools (name, address, icon, where work goes)
 lib/qrcode.js            qrcode-generator 2.0.4, MIT, © Kazuhiko Arase
 icons/

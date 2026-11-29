@@ -45,7 +45,8 @@ test('joining saves the connection, keeps every other setting, and tidies the ad
 
   const s = await settings(page);
   expect(s.teacher).toEqual({ name: 'Mr Evans 3/4B', url: INBOX_URL, secret: KEY });
-  const { teacher, ...rest } = s;
+  expect(s.classes).toEqual([{ name: 'Mr Evans 3/4B', url: INBOX_URL, secret: KEY }]);
+  const { teacher, classes, ...rest } = s;
   const { teacher: _, ...expected } = OTHER_SETTINGS;
   expect(rest).toEqual(expected);
 
@@ -133,16 +134,37 @@ test('an older link with the key in it still connects (no join step)', async ({ 
   expect(inbox.requests).toHaveLength(0);
 });
 
-test('switching teachers says who the iPad sends to now', async ({ page }) => {
-  await standInInbox(page);
+test('a shared iPad keeps every class: joining another adds it', async ({ page }) => {
+  const inbox = await standInInbox(page);
+  inbox.joins['join0xxxxxxxxxxx'] = { expires: Date.now() + 86400000, label: 'Ms K 5/6' };
+  // An older iPad with one teacher saved the old way:
   await openWith(page, link({ n: 'Ms K 5/6' }), { ...OTHER_SETTINGS, teacher: { name: 'Mr Evans 3/4B', url: INBOX_URL, secret: KEY } });
-  await expect(page.getByText('This iPad sends work to Mr Evans 3/4B now. Saying yes sends it to Ms K 5/6 instead.')).toBeVisible();
+  await expect(page.getByText('This iPad already has Mr Evans 3/4B. Saying yes adds Ms K 5/6 too; students choose their class when they send work.')).toBeVisible();
+  await page.getByRole('button', { name: 'Yes, connect' }).click();
+  await expect(page.getByRole('heading', { name: 'You’re connected to Ms K 5/6' })).toBeVisible();
+  await expect(page.getByText('Classes on this iPad: Mr Evans 3/4B and Ms K 5/6.')).toBeVisible();
+  const s = await settings(page);
+  expect(s.classes.map(c => c.name)).toEqual(['Mr Evans 3/4B', 'Ms K 5/6']);
+  expect(s.teacher.name).toBe('Ms K 5/6');
+  expect(s.studentName).toBe('Mia S');
 });
 
-test('opened with no code: how to scan, and the current connection', async ({ page }) => {
-  await openWith(page, '/join/', { ...OTHER_SETTINGS, teacher: { name: 'Mr Evans 3/4B', url: INBOX_URL, secret: KEY } });
+test('joining a class the iPad already has just refreshes it (no duplicate)', async ({ page }) => {
+  const inbox = await standInInbox(page);
+  inbox.joins['join0xxxxxxxxxxx'] = { expires: Date.now() + 86400000, label: 'Mr Evans 3/4B' };
+  const old = { name: 'Mr Evans 3/4B', url: INBOX_URL, secret: 'old0000000000000000000000' };
+  await openWith(page, link(), { ...OTHER_SETTINGS, classes: [old], teacher: old });
+  await expect(page.locator('#ask-switch')).toBeHidden();
+  await page.getByRole('button', { name: 'Yes, connect' }).click();
+  await expect(page.getByRole('heading', { name: 'You’re connected to Mr Evans 3/4B' })).toBeVisible();
+  expect((await settings(page)).classes).toEqual([{ name: 'Mr Evans 3/4B', url: INBOX_URL, secret: KEY }]);
+});
+
+test('opened with no code: how to scan, and the classes already on the iPad', async ({ page }) => {
+  const a = { name: 'Mr Evans 3/4B', url: INBOX_URL, secret: KEY };
+  await openWith(page, '/join/', { ...OTHER_SETTINGS, classes: [a, { ...a, name: 'Ms K 5/6' }, { ...a, name: 'Art' }], teacher: a });
   await expect(page.getByRole('heading', { name: 'Scan your class QR code' })).toBeVisible();
-  await expect(page.getByText('This iPad sends work to Mr Evans 3/4B.')).toBeVisible();
+  await expect(page.getByText('Classes on this iPad: Mr Evans 3/4B, Ms K 5/6 and Art.')).toBeVisible();
   expect(await page.locator('body').innerText()).not.toContain(KEY);
 });
 

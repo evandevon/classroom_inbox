@@ -5,7 +5,8 @@
 // The key is never shown or logged, and the code leaves the address bar.
 
 import { decodeTeacher, isExpired, teacherCodeFrom } from './links.js';
-import { joinInbox, readConnection, saveConnection, inboxError } from './inbox.js';
+import { joinInbox, readClasses, saveConnection, inboxError } from './inbox.js';
+import { classKey } from './classes.js';
 import { KNOWN_TOOLS } from './tools.js';
 
 const $ = sel => document.querySelector(sel);
@@ -26,7 +27,11 @@ const code = params.get('teacher');
 if (code !== null) history.replaceState(null, '', location.pathname + location.hash);
 
 let teacher = null; // the class code being joined
-const existing = readConnection();
+/** 'A', 'A and B', 'A, B and C' */
+function listOf(classes) {
+  const n = classes.map(c => c.name);
+  return n.length < 2 ? n.join('') : n.slice(0, -1).join(', ') + ' and ' + n[n.length - 1];
+}
 
 function toolButtons() {
   $('#tool-buttons').innerHTML = '';
@@ -63,6 +68,9 @@ async function connect() {
     return show('v-error');
   }
   toolButtons();
+  const all = readClasses();
+  $('#done-classes').hidden = all.length < 2;
+  $('#done-classes').textContent = `Classes on this iPad: ${listOf(all)}. When students send work, they choose their class. To remove one, use Settings in PagePal or Word Helper.`;
   show('v-done');
 }
 
@@ -70,16 +78,17 @@ async function connect() {
 function ask(found) {
   teacher = found;
   setClassName(teacher.name);
-  const switching = existing && (existing.url !== teacher.url || existing.name !== teacher.name);
-  $('#ask-switch').hidden = !switching;
-  if (switching) $('#ask-switch').textContent = `This iPad sends work to ${existing.name} now. Saying yes sends it to ${teacher.name} instead.`;
+  const others = readClasses().filter(c => classKey(c) !== classKey(teacher));
+  $('#ask-switch').hidden = !others.length;
+  if (others.length) $('#ask-switch').textContent = `This iPad already has ${listOf(others)}. Saying yes adds ${teacher.name} too; students choose their class when they send work.`;
   show('v-ask');
 }
 
 function showNone() {
-  if (existing) {
+  const classes = readClasses();
+  if (classes.length) {
     $('#none-current').hidden = false;
-    $('#none-current').textContent = `This iPad sends work to ${existing.name}. To change that, scan a new class QR code or paste a class link.`;
+    $('#none-current').textContent = `Classes on this iPad: ${listOf(classes)}. To add another, scan its class QR code or paste its class link.`;
   }
   show('v-none');
 }
