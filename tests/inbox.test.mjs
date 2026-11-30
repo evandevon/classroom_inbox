@@ -45,10 +45,17 @@ function ids(env) {
   return out;
 }
 
+/** The teacher pastes the web app URL into the Settings tab. */
+function pasteUrl(env, url = 'https://script.google.com/macros/s/TEST/exec') {
+  const tab = settingsTab(env);
+  tab.put(tab.rowOf('Web app address'), 2, url);
+}
+
 /** A ready inbox with 3/4K (no group). */
 function ready(classes = [['3/4K']]) {
   const env = load();
   env.setup();
+  pasteUrl(env);
   addClasses(env, classes);
   return env;
 }
@@ -218,32 +225,41 @@ test('GET reply still says PagePal Inbox and lists the tools', () => {
   assert.deepEqual(env.get(), { ok: true, app: 'PagePal Inbox', name: 'Classroom Inbox', version: 8, tools: ['pagepal', 'word-helper'], paused: false });
 });
 
-test('the web app address is remembered in Settings; a test (/dev) address is never used for codes', () => {
-  const env = load({ webUrl: 'https://script.google.com/macros/s/TEST/dev' });
+test('the web app address is the one the teacher pastes into Settings, made plain; Google’s test address is never used', () => {
+  const env = load({ webUrl: 'https://script.google.com/a/education.nsw.gov.au/macros/s/HEADTEST/exec' });
   env.setup();
   addClasses(env, [['3/4K']]);
   const tab = settingsTab(env);
   const urlRow = tab.rowOf('Web app address');
-  assert.equal(tab.get(urlRow, 2).v, '');
+  assert.equal(tab.get(urlRow, 2).v, '', 'not filled in from Google');
   const code = makeCode(env, 'All classes');
   assert.equal(code.id, '', 'nothing made');
-  assert.match(env.logs.at(-1), /Deploy the inbox first/);
+  assert.match(env.logs.at(-1), /paste it into the Settings tab/);
   tab.put(urlRow, 2, 'https://script.google.com/macros/s/PASTED/exec');
-  const again = makeCode(env, 'All classes');
-  assert.equal(decode(again.link).u, 'https://script.google.com/macros/s/PASTED/exec');
-  // A school account's address (…/a/macros/<domain>/s/…) is made plain, so iPads aren't asked to sign in.
+  assert.equal(decode(makeCode(env, 'All classes').link).u, 'https://script.google.com/macros/s/PASTED/exec');
+  // A school account's address forms are made plain, so iPads aren't asked to sign in.
   tab.put(urlRow, 2, 'https://script.google.com/a/macros/education.nsw.gov.au/s/SCHOOL/exec');
   assert.equal(decode(makeCode(env, 'All classes').link).u, 'https://script.google.com/macros/s/SCHOOL/exec');
   tab.put(urlRow, 2, 'https://script.google.com/a/education.nsw.gov.au/macros/s/OTHER/exec');
   assert.equal(decode(makeCode(env, 'All classes').link).u, 'https://script.google.com/macros/s/OTHER/exec');
   assert.equal(tab.get(urlRow, 2).v, 'https://script.google.com/macros/s/OTHER/exec', 'the sheet shows the address codes use');
-  const school = load({ webUrl: 'https://script.google.com/a/macros/education.nsw.gov.au/s/LIVE/exec' });
-  school.setup();
-  assert.equal(settingsTab(school).get(urlRow, 2).v, 'https://script.google.com/macros/s/LIVE/exec');
-  // Once deployed, the real address replaces it.
-  const live = load({ webUrl: 'https://script.google.com/macros/s/LIVE/exec' });
-  live.setup();
-  assert.equal(settingsTab(live).get(urlRow, 2).v, 'https://script.google.com/macros/s/LIVE/exec');
+  env.setup();
+  assert.equal(tab.get(urlRow, 2).v, 'https://script.google.com/macros/s/OTHER/exec', 'setup keeps it');
+});
+
+test('an address filled in by updates 1–3 (Google’s test address) is cleared once, with a note', () => {
+  const env = load({ webUrl: 'https://script.google.com/a/education.nsw.gov.au/macros/s/HEADTEST/exec' });
+  env.setup();
+  env.store.delete('URL_CHECKED');
+  const tab = settingsTab(env);
+  const urlRow = tab.rowOf('Web app address');
+  tab.put(urlRow, 2, 'https://script.google.com/macros/s/HEADTEST/exec');
+  env.setup();
+  assert.equal(tab.get(urlRow, 2).v, '');
+  assert.match(env.lastLog(), /Paste the Web app URL from Deploy › Manage deployments/);
+  tab.put(urlRow, 2, 'https://script.google.com/macros/s/HEADTEST/exec');
+  env.setup();
+  assert.equal(tab.get(urlRow, 2).v, 'https://script.google.com/macros/s/HEADTEST/exec', 'only once: a teacher may paste it on purpose');
 });
 
 // ── Classes and groups ─────────────────────────────────
@@ -835,6 +851,9 @@ test('the sheet menu, pop-ups, and the template', () => {
   assert.match(env.alerts.at(-1), /Classroom Inbox is set up/);
   env.run('prepareTemplate()');
   assert.match(env.alerts.at(-1), /already a working inbox/);
+  env.run('makeClassCodes()');
+  assert.match(env.alerts.at(-1), /paste it into the Settings tab/);
+  pasteUrl(env);
   env.run('makeClassCodes()');
   assert.match(env.alerts.at(-1), /Nothing to make/);
   ui.answer = 'NO';

@@ -1,5 +1,5 @@
 /**
- * Classroom Inbox (version 8, update 3)
+ * Classroom Inbox (version 8, update 4)
  * Receives work that students send from PagePal, Word Helper and other
  * Classroom Inbox tools, into your own Google Drive:
  *
@@ -48,7 +48,7 @@
  */
 
 const VERSION = 8;
-const UPDATE = 3; // small fixes within a version; shown by Show status
+const UPDATE = 4; // small fixes within a version; shown by Show status
 const TOP_FOLDER_NAME = 'Classroom Inbox';
 const OLD_TAB_NAME = 'Submissions';              // PagePal's tab in this sheet, versions 1–4
 const OLD_TAB_RENAME = 'PagePal (before v5)';
@@ -284,6 +284,7 @@ function setup() {
     });
     writeCodesTab_();
     writeSettings_();
+    if (forgetTestUrl_()) notes.push('The web app address in the Settings tab was the wrong one (Google’s test address), so it has been cleared. Paste the Web app URL from Deploy › Manage deployments there, then make new class codes: codes made before now don’t work.');
     withLock_(syncCodes_);
     setTargetList_(codesTab_(false), targetsFor_(list));
     groupsWithFiles_().forEach(function (g) { Object.keys(TOOLS).forEach(function (tool) { recount_(g.gk, tool, g.name); }); });
@@ -309,8 +310,8 @@ function setup() {
   say_('Classroom Inbox is set up.\n\n' +
     (notes.length ? notes.join('\n') + '\n\n' : '') +
     (url ? 'Next: add your classes in the Classes tab, then make a class code in the Class codes tab.'
-      : 'Next: deploy it (Extensions › Apps Script › Deploy › New deployment › Web app; Execute as: Me; Who has access: Anyone). ' +
-        'Then add your classes in the Classes tab. The Start here tab has every step.'), true);
+      : 'Next: deploy it (Extensions › Apps Script › Deploy › New deployment › Web app; Execute as: Me; Who has access: Anyone), ' +
+        'then copy its Web app URL into the Settings tab (Web app address). The Start here tab has every step.'), true);
 }
 
 /**
@@ -327,8 +328,8 @@ function forgetIfCopied_(props) {
 function makeClassCodes() {
   const url = inboxUrl_();
   if (!url) {
-    say_('Deploy the inbox first, so class codes know where to send work: Extensions › Apps Script › Deploy › New deployment › Web app ' +
-      '(Execute as: Me, Who has access: Anyone). If you have deployed it, paste its web app URL (ends in /exec) into the Settings tab.');
+    say_('Class codes need your inbox’s web address first. In Extensions › Apps Script, choose Deploy › Manage deployments (or New deployment the first time: ' +
+      'Web app, Execute as: Me, Who has access: Anyone), copy the Web app URL (it ends in /exec), and paste it into the Settings tab beside “Web app address”.');
     return;
   }
   let made = 0, problems = 0;
@@ -495,25 +496,41 @@ function plainUrl_(url) {
 }
 
 /**
- * The address class codes send iPads to: the deployed web app (ending in
- * /exec), remembered in the Settings tab. Google sometimes gives a script
- * its test address instead, so the Settings tab is the fallback.
+ * The address class codes send iPads to: the web app URL the teacher pasted
+ * into the Settings tab, from Deploy › Manage deployments. (The script can't
+ * work it out: from the sheet, Google gives the address of the test
+ * deployment, which only works for the teacher.)
  */
 function inboxUrl_() {
-  const live = plainUrl_(webAppUrl_());
   const sheet = settingsTab_(false);
   const typed = sheet ? String(sheet.getRange(SETTINGS_URL_ROW, 2).getValue() || '').trim() : '';
-  const saved = plainUrl_(typed);
-  const best = EXEC_URL.test(live) ? live : EXEC_URL.test(saved) ? saved : '';
-  if (sheet && best && typed !== best) sheet.getRange(SETTINGS_URL_ROW, 2).setValue(best); // show the address codes really use
-  return best;
+  const url = plainUrl_(typed);
+  if (!EXEC_URL.test(url)) return '';
+  if (url !== typed) sheet.getRange(SETTINGS_URL_ROW, 2).setValue(url); // show the address codes really use
+  return url;
+}
+
+/**
+ * Updates 1–3 filled the Settings address in from Google, which gave the test
+ * deployment's address. Clear it (once) if that's what is there.
+ */
+function forgetTestUrl_() {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('URL_CHECKED')) return false;
+  props.setProperty('URL_CHECKED', '1');
+  const sheet = settingsTab_(false);
+  if (!sheet) return false;
+  const typed = plainUrl_(String(sheet.getRange(SETTINGS_URL_ROW, 2).getValue() || '').trim());
+  const test = plainUrl_(webAppUrl_());
+  if (!typed || typed !== test) return false;
+  sheet.getRange(SETTINGS_URL_ROW, 2).setValue('');
+  return true;
 }
 
 // ── The web app ────────────────────────────────────────
 
 /** Visiting the address in a browser: a quick "is it working?" check. Reveals nothing. */
 function doGet() {
-  try { inboxUrl_(); } catch (err) { /* remembering the address can wait */ }
   // app stays 'PagePal Inbox': Word Helper and older PagePal pages look for it.
   return json_({ ok: true, app: 'PagePal Inbox', name: 'Classroom Inbox', version: VERSION, tools: Object.keys(TOOLS), paused: settings_().paused });
 }
@@ -1176,7 +1193,7 @@ function writeSettings_() {
     'Change a value any time: the inbox uses it within about a minute.',
     'Inbox: On receives work. Paused receives nothing and lets no iPad join; students are told your inbox is turned off.',
     'Limits stop a runaway day. When one is reached, students are told to try again tomorrow, and the time appears under “Last reached”.',
-    'Web app address: filled in when you deploy. If it stays blank, paste the web app URL from Deploy › Manage deployments (it ends in /exec).',
+    'Web app address: after deploying, copy the Web app URL from Extensions › Apps Script › Deploy › Manage deployments (it ends in /exec) and paste it here.',
   ], 5);
   header_(sheet, ['Setting', 'Value', 'About', 'Last reached'], [4]);
   sheet.getRange(FIRST_ROW, 1, 1, 3).setValues([['Inbox', had.paused ? 'Paused' : 'On',
@@ -1187,11 +1204,10 @@ function writeSettings_() {
     sheet.getRange(FIRST_ROW + 1 + i, 1, 1, 3).setValues([[L.label, had[k] === undefined ? L.def : had[k], L.about + ' Default ' + L.def + '.']]);
   });
   sheet.getRange(SETTINGS_URL_ROW, 1, 1, 3).setValues([['Web app address', url,
-    'Where class codes send iPads. Ends in /exec.']]);
+    'Where class codes send iPads: paste the Web app URL from Deploy › Manage deployments. Ends in /exec.']]);
   sheet.getRange(FIRST_ROW, 4, SETTINGS_URL_ROW - FIRST_ROW + 1, 1).setBackground(SCRIPT_COLOUR);
   [[1, 200], [2, 140], [3, 520], [4, 130], [5, 300]].forEach(function (w) { sheet.setColumnWidth(w[0], w[1]); });
   forgetSettings_();
-  inboxUrl_();
 }
 
 /**
@@ -1338,7 +1354,7 @@ function writeStart_() {
     ['', ''],
     ['Setting up (once)', 'h'],
     ['1. ' + done(ready) + 'Classroom Inbox › Set up or update. Google shows two warning screens the first time: Advanced › Go to Classroom Inbox, then Select all › Continue.', ''],
-    ['2. ' + done(url) + 'Deploy: Extensions › Apps Script › Deploy › New deployment › type: Web app. Execute as: Me. Who has access: Anyone. Deploy.', ''],
+    ['2. ' + done(url) + 'Deploy: Extensions › Apps Script › Deploy › New deployment › type: Web app. Execute as: Me. Who has access: Anyone. Deploy. Copy the Web app URL and paste it into the Settings tab (Web app address).', ''],
     ['3. Classes tab: one row per class. Add a group if you want some classes’ work kept apart (e.g. a year, or a colleague’s classes).', ''],
     ['4. Class codes tab: type a row (what it joins to, how long it works for, an iPad limit), then Classroom Inbox › Make class codes.', ''],
     ['5. Click “Show QR code” in that row and print it, or copy the class link. Students scan it with the iPad Camera and tap “Yes, connect”.', ''],
