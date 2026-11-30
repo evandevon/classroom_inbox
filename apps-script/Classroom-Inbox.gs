@@ -22,7 +22,7 @@
  * (https://evandevon.github.io/classroom_inbox/). From the template sheet it's:
  * Make a copy › Classroom Inbox › Set up › Deploy as a web app.
  * By hand: paste this file into Extensions › Apps Script, replace
- * appsscript.json, add the "Google Sheets API" service, run setup, deploy
+ * appsscript.json, add the "Google Sheets API" and "Drive API" services, run setup, deploy
  * (Deploy › New deployment › Web app — Execute as: Me, Who has access: Anyone).
  * Updating: paste the new file, run setup, then Deploy › Manage deployments ›
  * pencil › Version: New version › Deploy. The address and QR codes stay the same.
@@ -230,9 +230,10 @@ function setup() {
     withLock_(syncCodes_);
     writeStart_();
   } catch (err) {
-    if (/Sheets API/.test(err.message)) {
+    const api = /Sheets API/.test(err.message) ? 'Google Sheets API' : /Drive API/.test(err.message) ? 'Drive API' : '';
+    if (api) {
       say_('One more switch to turn on: in the Apps Script editor (Extensions › Apps Script), click the + next to "Services" ' +
-        '(left-hand side), choose "Google Sheets API", click Add, then run Set up again.\n' +
+        '(left-hand side), choose "' + api + '", click Add, then run Set up again.\n' +
         '(It lets this script fill in the spreadsheets it makes; it still can\'t open your other files.)');
     } else {
       say_('Set-up stopped part-way: ' + err.message +
@@ -317,7 +318,7 @@ function prepareTemplate() {
   const props = PropertiesService.getScriptProperties();
   if (props.getProperty('KEY')) {
     say_('This sheet is already a working inbox, so it can\'t be the template. ' +
-      'Make the template in a new sheet: paste the script, add the Google Sheets API service, then run prepareTemplate.');
+      'Make the template in a new sheet: paste the script, add the Google Sheets API and Drive API services, then run prepareTemplate.');
     return;
   }
   writeStart_();
