@@ -1,11 +1,11 @@
 # Classroom Inbox
 
-One place for a teacher to set up the “send work to the teacher” system that the student tools share, make class QR codes, and keep each tool’s work organised in Google Drive.
+One place for a teacher to set up the “send work to the teacher” system that the student tools share, make class QR codes and links, and keep each tool’s work organised in their own Google Drive.
 
 **Teacher page:** https://evandevon.github.io/classroom_inbox/ (GitHub Pages: Settings › Pages › Deploy from branch › `main` / root)
 **Class links:** https://evandevon.github.io/classroom_inbox/join/?teacher=CODE
 
-Plain HTML, CSS and JS modules. No build step.
+Plain HTML, CSS and JS modules. No build step. IT admins: start with the [security overview](#security-overview-for-it-admins).
 
 ## Tools
 
@@ -14,37 +14,124 @@ Plain HTML, CSS and JS modules. No build step.
 | [PagePal](https://github.com/evandevon/PagePal) | `tool: 'pagepal'` (or no tool, from older PagePal) | `Classroom Inbox › PagePal submissions` (spreadsheet), PDFs in `› Class › Worksheet` |
 | [Word Helper](https://github.com/evandevon/Word_Helper) | `tool: 'word-helper'` | `Classroom Inbox › Word Helper submissions` (spreadsheet), PDFs in `› Class` |
 
-**Shared iPads, several classes.** Joining adds the class to the device's list instead of replacing it, so one iPad set can serve many classes; students choose their class when they send. The list lives in `localStorage['pagepal.settings']`, shared by the join page, PagePal and Word Helper (same website): `classes` is `[{name, url, secret}, …]`, and `teacher` is the class used last (what older versions read). A class is known by its inbox address plus its name. The same `js/classes.js` is used in each tool. Classes are removed in PagePal or Word Helper Settings.
+**Shared iPads, several classes.** Joining adds the class to the device's list instead of replacing it, so one iPad set can serve many classes; students choose their class when they send. The list lives in `localStorage['pagepal.settings']`, shared by the join page, PagePal and Word Helper (same website): `classes` is `[{name, url, secret}, …]` (`secret` is the sending key), `teacher` is the class used last (what older versions read), and `deviceId` is the browser's random ID. A class is known by its inbox address plus its name. The same `js/classes.js` is used in each tool. Classes are removed in PagePal or Word Helper Settings.
 
-The Google Sheet the script is attached to becomes the home page: its **Tools** tab links to each spreadsheet and folder, with a count and the time of the last arrival.
+**Adding a tool:** add one entry to `TOOLS` in `apps-script/Classroom-Inbox.gs` (folder, headings, how a submission becomes a row) and one to `KNOWN_TOOLS` in `js/tools.js` (name, address, icon). The tool sends `{action: 'submit', tool: '<key>', secret, student, className, device, …}` and reads the class list from `localStorage['pagepal.settings']`.
 
-**Adding a tool:** add one entry to `TOOLS` in `apps-script/Classroom-Inbox.gs` (folder, headings, how a submission becomes a row) and one to `KNOWN_TOOLS` in `js/tools.js` (name, address, icon). The tool sends `{action: 'submit', tool: '<key>', secret, student, className, …}` and reads the connection from `localStorage['pagepal.settings'].teacher`.
+---
+
+## Security overview for IT admins
+
+A plain account of what Classroom Inbox and its student tools (PagePal, Word Helper) do with student information, the controls in place, and the risks that remain. Everything here can be checked in the source code in these three public repositories.
+
+### What it is
+
+- **Three static websites** on GitHub Pages, all at `https://evandevon.github.io`: PagePal (worksheets), Word Helper (writing), and Classroom Inbox (the teacher page, and the join page students open from a class QR code). They're plain HTML and JavaScript files with no server code, no build step, no accounts, no advertising, no analytics or tracking, no cookies, and no AI services. Third-party libraries are copied into the repositories, not loaded from other sites ([PagePal's list, with versions and licences](https://github.com/evandevon/PagePal/blob/main/lib/README.md)).
+- **One inbox per teacher:** a Google Apps Script (`apps-script/Classroom-Inbox.gs`) attached to a Google Sheet in the teacher's own Google account, deployed as a web app that runs as the teacher. In a Department school that is the teacher's `@education.nsw.gov.au` Google Workspace account. There is no central server, and the developer never receives student data.
+
+### What information is involved, and where it goes
+
+| Information | Where it's kept | Where it goes |
+| --- | --- | --- |
+| Worksheets, answers, drawings, writing, the student's name (first name and initial is asked for), the worksheet name, usage stats | In the browser on the iPad (IndexedDB / localStorage) | Nowhere, until a student presses **Send to teacher** |
+| The list of classes this iPad has joined, with the sending key | The iPad's browser | Used only to send to that inbox |
+| A random ID for the iPad's browser (e.g. `ipad-3f2a…`) | The iPad's browser | Sent with each submission, used only to count sends per iPad per day; the inbox keeps it in a daily counter that resets each day, and never writes it to a spreadsheet |
+| A submission: name, class, worksheet, answers or writing, stats (time working, words typed/spoken/suggested, words listened to or looked up), and a PDF of the page | The teacher's Google Drive: one spreadsheet per tool, PDFs in folders by class | Only the teacher's own inbox (their Apps Script) |
+
+Speech, reading and display happen **on the iPad**: reading words aloud (speech synthesis), reading text from photos (Tesseract, on-device), showing PDFs and Word documents, and reading QR codes.
+
+### Outside services the tools contact
+
+| Service | When | What it receives |
+| --- | --- | --- |
+| GitHub Pages (US) | Loading the sites | Ordinary web requests for the code files (IP address, browser). No student data. |
+| Google: the teacher's Apps Script, Sheets and Drive | Joining a class, sending work, the teacher page | The submission, sent only to the teacher's own inbox in their Google account |
+| Apple (Safari) or Google (Chrome) speech recognition | Only when a student uses **Talk** (dictation) | The student's voice, processed by the browser maker's speech service, as with any dictation on the device |
+| Datamuse and the Free Dictionary API (US) | Word Helper word suggestions and definitions for unusual words | Single words only, never names or sentences. Can be switched off in Word Helper Settings (“Look up unusual words online”) |
+| Google Drive API, or the web address of a PDF | Only if a teacher gives students a worksheet link (QR code) to a file online | A request for that file. (The Drive route needs a Google API key, which isn't configured at present.) |
+
+### Controls in place
+
+- **Two keys.** The **teacher key** runs the inbox: making class codes, pausing, limits, cancelling. Only the teacher has it, and it is never stored by the teacher page. The **sending key** lets a device send work and nothing else. Devices get it by joining. It is never in a QR code or link. (Before version 7 one key did both; upgrading keeps the old key as the sending key and issues a new teacher key.)
+- **Class codes, not keys, on display.** A class QR code or link holds a join code that the teacher creates. Each code can expire (1 day to 80 days, or never until cancelled) and can be limited to a number of iPads (e.g. 1 per code, or 30). Cancelling stops it within a minute.
+- **Limits**, all changeable by the teacher in the sheet's **Settings** tab or on the teacher page:
+  - sends per day for the whole inbox (default 400): a hard ceiling, the backstop;
+  - sends per iPad per day (default 30): a fair-use limit using the iPad's random ID. Clearing website data makes a new ID, so a technically capable person can reset it, but not the daily total;
+  - joins per day (default 100);
+  - 60 requests a minute (fixed).
+  When a limit is reached the time is noted in the Settings tab.
+- **Narrow Google permissions** (`appsscript.json`): `spreadsheets.currentonly` (its own sheet only), `drive.file` (only files and folders it creates), `script.external_request` (to call the Drive and Sheets APIs for those files), and `script.container.ui` (its menu and messages in its own sheet). It cannot open the teacher's other files, email, or calendar.
+- **Nothing can be read back** through the web address. Without the teacher key it only answers “am I working, which version”. Students can send, never read.
+- **Incoming files are checked by their contents**, not their names: JPEG, PNG or PDF only (MP3/M4A/WAV for a future recording tool), 5 MB at most. Anything else is refused and noted.
+- **No formulas in the spreadsheets.** All text is written as text through the Sheets API, and text that starts like a formula gets an invisible character so it stays text if downloaded as CSV. Links in the sheets point only to Drive files the script made.
+- **Content Security Policy** on every page: only each site's own scripts can run (no inline scripts or handlers), and each site can only connect where listed above. PagePal allows WebAssembly (for on-device text reading) and connections to any `https:` address (so worksheets can be opened from any web link). Inline styles are allowed (layout only). Pages send no referrer information.
+- **Shared iPads:** worksheets stay on the device until deleted. Students can delete one (trash can), and **Settings › Clear old worksheets** removes them all, naming any not yet sent first.
+- **Copies of the sheet start fresh:** a copied sheet (for example from a template) gets new keys and its own folders. Nothing of the original is carried over.
+
+### Switches for the teacher
+
+From the teacher page, the **Classroom Inbox** menu in the sheet, or the sheet's tabs:
+
+| Switch | Effect |
+| --- | --- |
+| Cancel one class code, or all | No more iPads can join with it; joined iPads keep sending |
+| Pause / Resume (Settings › Inbox) | Nothing is received or joined; students are told the inbox is turned off |
+| Disconnect every iPad | A new sending key; every class code cancelled; every iPad must join again. The teacher key is unchanged |
+| Turn off for good | Apps Script › Deploy › Manage deployments › Archive. The web address stops working. Optionally remove the script's access at myaccount.google.com/connections. The sheets and PDFs stay until deleted |
+
+### If something goes wrong
+
+- **A class QR code or link is shared beyond the class:** cancel that code. Joined iPads are unaffected.
+- **A device is lost, or a sending key may have been copied:** Disconnect every iPad, then make a new class code.
+- **Unwanted submissions are arriving:** Pause, look at the spreadsheet, then Disconnect every iPad if needed. Lower the limits.
+- **A suspicious file arrives:** open it in Google Drive's viewer rather than downloading it.
+- **The teacher key may be known to someone else:** contact the maintainer; a new teacher key can be issued by removing `TEACHER_KEY` in Apps Script › Project Settings › Script properties and running Set up.
+
+### Known limitations and remaining risks
+
+- **The inbox web address accepts requests from anyone on the internet.** That's what lets iPads send without students signing in. Protection comes from the keys, join codes and limits above, not from network restrictions. Apps Script doesn't reveal the caller's IP address, so requests can't be limited to the school network.
+- **Devices are not individually identified.** The sending key is shared by every device that joined; a technically capable person could copy it from a device's browser storage and send work (but not read it). Disconnect every iPad replaces it.
+- **Students are not authenticated.** The name on a submission is whatever the student typed.
+- **It depends on the Department's Google settings.** If Apps Script, or web apps that allow anonymous access, are switched off for the teacher's account, the inbox stops receiving work. No data is lost.
+- **Setup shows Google's “unverified app” warning,** because each teacher's script is their own copy and isn't published through Google's verification. Admins can mark the script as trusted in the Google Admin console (API controls) instead.
+- **The code is hosted on the maintainer's GitHub account.** Whoever controls those repositories controls what runs on student devices. Every change is public in the repository history. The account should use two-factor sign-in, and `main` can be protected so changes go through a review. Moving the repositories to a school- or Department-controlled organisation would remove this dependency.
+- **Some services are overseas:** GitHub Pages, the browser makers' speech recognition, and Word Helper's word lookups. None receive names or submissions, but dictated audio contains whatever the student says.
+- **Browser-delivered security headers are limited on GitHub Pages:** the security policy is set in the page itself, so it can't stop other sites from framing these pages (`frame-ancestors` needs a server header).
+- **No automatic deletion.** Submissions stay in the teacher's Drive, and worksheets on an iPad, until someone deletes them. Clearing them at the end of each term is recommended.
+
+### Checking it yourself
+
+- The inbox script, with a plain-English summary at the top: [`apps-script/Classroom-Inbox.gs`](apps-script/Classroom-Inbox.gs), and its permissions in [`apps-script/appsscript.json`](apps-script/appsscript.json).
+- Each page's security policy is the `Content-Security-Policy` tag at the top of its HTML.
+- Automated tests run the script against stand-in Google services (keys, limits, cancelling, copies, no formulas) and the pages in a browser with a policy-violation recorder: see [Tests](#tests).
+- Parents: a draft collection notice and consent wording is in [`docs/parent-notice.md`](docs/parent-notice.md), for the school to adapt.
+
+---
 
 ## How the inbox works
 
-- **Set-up:** the teacher pastes `apps-script/Classroom-Inbox.gs` into Extensions › Apps Script, replaces `appsscript.json`, adds the Google Sheets API service, runs `setup()`, and deploys a web app (Execute as: Me, Access: Anyone). Updating is Manage deployments › pencil › New version, so the address and QR codes stay the same. `showStatus()` shows the summary and secret code again; `resetCode()` makes a new key.
-- **Turning it off:** `cancelClassCodes()` stops every class QR code and link (joined iPads keep sending). `pauseInbox()` and `resumeInbox()` stop and restart receiving, with the same address and codes; while paused, requests get `{ok:false, error:'paused'}`, and `GET` reports `paused`. To stop for good, archive the deployment in Manage deployments.
-- **Permissions:** only `spreadsheets.currentonly`, `drive.file` and `script.external_request`. The script opens only its own sheet and the files and folders it made. It writes to them through the Drive and Sheets REST APIs. Folders are remembered by ID, so the teacher can rename or move the Classroom Inbox folder.
+- **Set-up:** from a template sheet (**Make a copy**, then **Classroom Inbox › Set up or update**), or by hand: paste `apps-script/Classroom-Inbox.gs` into Extensions › Apps Script, replace `appsscript.json`, add the Google Sheets API service, run `setup`. Then deploy a web app (Execute as: Me, Access: Anyone). Updating is Manage deployments › pencil › New version, so the address and QR codes stay the same. The template link goes in `js/config.js` (`TEMPLATE_COPY_URL`); make the template in a fresh sheet with `prepareTemplate` (never run Set up in it).
+- **The sheet** (the one the script is attached to): **Start here**, **Tools** (links and counts per tool), **Settings** (Inbox On/Paused and the three daily limits; read at most once a minute), **Class codes** (every working code; tick Cancel to stop one). The **Classroom Inbox** menu: Set up or update, Show status and teacher key, Pause, Resume, Cancel all class codes, Disconnect every iPad.
+- **Permissions:** `spreadsheets.currentonly`, `drive.file`, `script.external_request`, `script.container.ui`. Other spreadsheets are written through the Sheets REST API, which `drive.file` allows for files the script created. Folders are remembered by ID, so the teacher can rename or move the Classroom Inbox folder.
 - **Requests:** all are POSTs with a JSON body and no Content-Type header, which avoids a CORS pre-flight.
-  - `{action:'newJoin', secret, days, label}` → `{ok, join, expires}`
+  - `{action:'newJoin', teacherKey, days, label, ipads}` → `{ok, join, expires, id, ipads}` (older scripts read `secret`)
   - `{action:'join', join}` → `{ok, key, name}`
-  - `{action:'submit', tool, secret, …}` → `{ok, warnings}`
-  - `GET` → `{ok, app:'PagePal Inbox', name:'Classroom Inbox', version, tools}`. `app` stays `PagePal Inbox` because Word Helper checks it.
-- **Errors:** `wrong-code`, `expired-join`, `busy`, `too-big`, `bad-request`, `bad-reply`, `server`, `network`.
-- **Class link:** `?teacher=CODE`, where CODE is base64url JSON `{n, u, j, x}`. Older links use `{n, u, k}`. The join code expires after 1–80 days, or never (`days: 'forever'`, version 6+: `expires` is 0 and `x` is 0, and it lasts until `cancelClassCodes` or `resetCode`; at most 20 at once). The key is never in a QR code.
-- **Safety:** no formulas (all text goes in as `stringValue`), and text that starts like a formula gets an invisible word joiner so it stays text if downloaded as CSV. Links go only to Drive. Rate limits.
-- **Files:** each tool lists the slots it uses (`files` in `TOOLS`), and each slot takes one kind of file, checked by its first bytes. The limit is 5 MB per file.
-  - `image`: JPEG or PNG
-  - `pdf`: PDF
-  - `audio`: MP3, M4A or WAV. No tool uses this yet; it's ready for a recording tool.
-- **Upgrading from PagePal Inbox v4:** setup moves the old tool folders into Classroom Inbox once. It copies the old `Submissions` tab rows (with their links) into the new PagePal spreadsheet, sends Word Helper test rows to Word Helper's spreadsheet, and renames the tab `PagePal (before v5)`. Progress is saved after every step, so a setup that stops part-way is safe to run again.
+  - `{action:'submit', tool, secret, device, …}` → `{ok, warnings}`
+  - `{action:'admin', teacherKey, op, …}` with `op` one of `status`, `setPaused` (`paused`), `setLimits` (`limits`, `expect`, `force`), `cancelCode` (`id`), `cancelAllCodes`, `resetSendingKey` → the inbox's status: `{ok, version, paused, limits, problems, today, codes}`. `setLimits` returns `{ok:false, error:'changed', limits}` if the sheet changed since `expect`, unless `force`. Admin requests work while paused.
+  - `GET` → `{ok, app:'PagePal Inbox', name:'Classroom Inbox', version, tools, paused}`. `app` stays `PagePal Inbox` because Word Helper checks it.
+- **Errors:** `wrong-code`, `expired-join`, `code-full`, `limit`, `paused`, `busy`, `too-big`, `too-many-codes`, `bad-request`, `bad-reply`, `server`, `network`.
+- **Class link:** `?teacher=CODE`, where CODE is base64url JSON `{n, u, j, x}`. Older links use `{n, u, k}`. `x` is 0 for a code that never expires (at most 20 at once).
+- **Files:** each tool lists the slots it uses (`files` in `TOOLS`), and each slot takes one kind of file, checked by its first bytes, 5 MB at most: `image` (JPEG or PNG), `pdf`, `audio` (MP3, M4A or WAV; ready for a recording tool).
+- **Upgrading:** from version 4, setup moves the old tool folders into Classroom Inbox once, copies the old `Submissions` tab rows into the new PagePal spreadsheet and renames the tab `PagePal (before v5)`. From version 6 or earlier, the old secret becomes the sending key, a teacher key is made, and a paused inbox stays paused. Progress is saved after every step, so a setup that stops part-way is safe to run again.
 
 ## Files
 
 ```
-index.html               Teacher page: set-up guide, connect, class QR code, your tools
-join/index.html          Where class QR codes lead: connects PagePal and Word Helper in this browser
+index.html               Teacher page: set up, connect and manage, class QR codes, turning off
+join/index.html          Where class QR codes lead: adds the class in this browser
 css/site.css
+js/boot.js               "The page didn't start" message
+js/config.js             The template sheet's Make-a-copy link
 js/teacher.js            Teacher page logic
 js/join.js               Join page logic
 js/links.js              Class link encoding/decoding (pure, unit-tested)
@@ -53,8 +140,9 @@ js/classes.js            The device's class list (same file in PagePal and Word 
 js/tools.js              Known tools (name, address, icon, where work goes)
 lib/qrcode.js            qrcode-generator 2.0.4, MIT, © Kazuhiko Arase
 icons/
-apps-script/             Classroom-Inbox.gs (version 6) and appsscript.json
-tests/                   node --test: the script against stand-in Google services; links
+apps-script/             Classroom-Inbox.gs (version 7) and appsscript.json
+docs/parent-notice.md    Draft collection notice and consent wording for parents
+tests/                   node --test: the script against stand-in Google services; links; classes
 tests/pages/             Playwright: teacher and join pages against a stand-in inbox
 ```
 
@@ -62,7 +150,7 @@ tests/pages/             Playwright: teacher and join pages against a stand-in i
 
 ```
 npm install
-npm test                       # script + links (Node 20+)
+npm test                       # script + links + classes (Node 20+)
 npx playwright install chromium   # once
 npm run test:pages             # or: CHROME_PATH=/usr/bin/google-chrome npm run test:pages
 ```
