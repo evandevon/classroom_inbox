@@ -57,7 +57,7 @@ test('joining saves the connection, keeps every other setting, and tidies the ad
   await expect(page.getByRole('link', { name: 'Open PagePal' })).toHaveAttribute('href', 'https://evandevon.github.io/PagePal/');
   await expect(page.getByRole('link', { name: 'Open Word Helper' })).toHaveAttribute('href', 'https://evandevon.github.io/Word_Helper/');
   await expect(page.locator('main')).toContainText('Home Screen');
-  await expect(page.locator('main')).toContainText('“Settings › Scan class QR code” in PagePal');
+  await expect(page.locator('main')).toContainText('“Settings › Add a class” in PagePal or Word Helper');
 
   expect(await page.locator('body').innerText()).not.toContain(KEY);
   expect(logs.join('\n')).not.toContain(KEY);

@@ -6,7 +6,7 @@ import { classesIn, addingClass } from './classes.js';
 import { isInboxUrl } from './links.js';
 
 /** The newest script version, as shipped in apps-script/Classroom-Inbox.gs. */
-export const LATEST_VERSION = 6;
+export const LATEST_VERSION = 7;
 
 /** Where PagePal and Word Helper keep the connection (same origin, so shared). */
 export const SETTINGS_KEY = 'pagepal.settings';
@@ -47,9 +47,22 @@ export async function inboxInfo(url) {
   return { ok: true, version, tools, name: info.name ? String(info.name) : 'PagePal Inbox', paused: info.paused === true };
 }
 
-/** Teacher page: a new join code (this also proves the secret code is right). */
-export function newJoinCode(url, secret, days, label) {
-  return postJson(url, { action: 'newJoin', secret, days, label });
+/**
+ * Teacher page: a new class code. teacherKey is the teacher key (version 7);
+ * older scripts read the same value as `secret`. ipads: how many iPads may
+ * join with it (0 = no limit; version 7).
+ */
+export function newJoinCode(url, teacherKey, days, label, ipads = 0) {
+  return postJson(url, { action: 'newJoin', teacherKey, secret: teacherKey, days, label, ipads });
+}
+
+/**
+ * Teacher page, version 7: run the inbox. op: 'status' | 'setPaused' |
+ * 'setLimits' | 'cancelCode' | 'cancelAllCodes' | 'resetSendingKey'.
+ * → {ok, version, paused, limits, problems, today, codes} or {ok: false, error}
+ */
+export function adminCall(url, teacherKey, op, extra = {}) {
+  return postJson(url, { action: 'admin', teacherKey, op, ...extra });
 }
 
 /** Join page: swap a class QR code's join code for the sending key. */
@@ -106,6 +119,8 @@ export const INBOX_ERRORS = {
   'bad-request': 'Your teacher’s inbox didn’t understand the message. Tell your teacher.',
   server: 'Your teacher’s inbox had a problem. Tell your teacher.',
   paused: 'Your teacher’s inbox is turned off right now. Tell your teacher.',
+  'code-full': 'That class QR code has been used by as many iPads as it allows. Ask your teacher for a new one.',
+  limit: 'Your teacher’s inbox has reached today’s limit. Try again tomorrow, or tell your teacher.',
 };
 
 export function inboxError(code) {

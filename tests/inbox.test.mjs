@@ -15,6 +15,7 @@ function ready() {
 }
 
 const key = env => env.store.get('KEY');
+const teacher = env => env.store.get('TEACHER_KEY');
 const sheetFile = (env, prop) => env.google.files.get(env.store.get(prop));
 const rowsOf = (env, prop) => sheetFile(env, prop).sheets[0].rows.map(r => r.values.map(cellText));
 function cellText(c) {
@@ -66,7 +67,9 @@ test('setup makes one top folder, a folder and spreadsheet per tool, and the Too
   const env = ready();
   assertSetUp(env);
   const log = env.lastLog();
-  assert.match(log, /Your secret code is: [0-9a-f]{24}/);
+  assert.match(log, /Your teacher key is: [0-9a-f]{24}/);
+  assert.notEqual(teacher(env), key(env), 'two different keys');
+  assert.ok(!log.includes(key(env)), 'the sending key is never shown');
   assert.match(log, /PagePal \(0 rows so far\)/);
   assert.match(log, /docs\.google\.com\/spreadsheets\/d\//);
   assert.match(log, /Word Helper submissions › Class/);
@@ -94,7 +97,7 @@ test('a setup that stops part-way (at any point) finishes cleanly when run again
     const env = load();
     env.google.failAt = stop;
     assert.throws(() => env.setup(), /Exceeded maximum execution time/, 'stops at call ' + stop);
-    assert.match(env.lastLog(), /run setup again/);
+    assert.match(env.lastLog(), /run Set up again/);
     env.google.failAt = 0;
     env.setup();
     assertSetUp(env);
@@ -113,7 +116,7 @@ test('setup says exactly how to switch on the Sheets API', () => {
 
 test('GET reply still says PagePal Inbox (Word Helper checks it) and lists the tools', () => {
   const env = ready();
-  assert.deepEqual(env.get(), { ok: true, app: 'PagePal Inbox', name: 'Classroom Inbox', version: 6, tools: ['pagepal', 'word-helper'], paused: false });
+  assert.deepEqual(env.get(), { ok: true, app: 'PagePal Inbox', name: 'Classroom Inbox', version: 7, tools: ['pagepal', 'word-helper'], paused: false });
 });
 
 // ── Upgrading from version 4 ───────────────────────────
@@ -318,7 +321,7 @@ test('a wrong key is refused', () => {
   const env = ready();
   assert.deepEqual(env.post({ tool: 'pagepal', secret: 'x'.repeat(24), student: 'A' }), { ok: false, error: 'wrong-code' });
   assert.deepEqual(env.post({ tool: 'word-helper', student: 'A' }), { ok: false, error: 'wrong-code' });
-  assert.deepEqual(env.post({ action: 'newJoin', secret: 'nope', days: 7 }), { ok: false, error: 'wrong-code' });
+  assert.deepEqual(env.post({ action: 'newJoin', teacherKey: 'nope', days: 7 }), { ok: false, error: 'wrong-code' });
 });
 
 test('broken requests get bad-request', () => {
@@ -331,7 +334,7 @@ test('broken requests get bad-request', () => {
 
 test('join codes swap for the key, and stop working when they expire', () => {
   const env = ready();
-  const made = env.post({ action: 'newJoin', secret: key(env), days: 200, label: 'Mr Evans 3/4B' });
+  const made = env.post({ action: 'newJoin', teacherKey: teacher(env), days: 200, label: 'Mr Evans 3/4B' });
   assert.equal(made.ok, true);
   assert.ok(made.expires <= Date.now() + 80 * 86400000 + 1000, 'at most 80 days');
   assert.ok(made.expires > Date.now() + 79 * 86400000);
@@ -347,10 +350,10 @@ test('join codes swap for the key, and stop working when they expire', () => {
 
 test('a forever code never expires, and cancelClassCodes stops it (joined iPads keep sending)', () => {
   const env = ready();
-  const made = env.post({ action: 'newJoin', secret: key(env), days: 'forever', label: '3/4K' });
+  const made = env.post({ action: 'newJoin', teacherKey: teacher(env), days: 'forever', label: '3/4K' });
   assert.equal(made.ok, true);
   assert.equal(made.expires, 0, 'no expiry date');
-  const week = env.post({ action: 'newJoin', secret: key(env), days: 7, label: '3/4K' });
+  const week = env.post({ action: 'newJoin', teacherKey: teacher(env), days: 7, label: '3/4K' });
   // Let the week code run out: the forever code still works, the week code doesn't.
   const joins = JSON.parse(env.store.get('JOINS'));
   joins[week.join].exp = Date.now() - 1;
@@ -367,18 +370,18 @@ test('a forever code never expires, and cancelClassCodes stops it (joined iPads 
 
 test('at most 20 forever codes at once', () => {
   const env = ready();
-  for (let i = 0; i < 20; i++) assert.equal(env.post({ action: 'newJoin', secret: key(env), days: 'forever', label: 'c' }).ok, true);
-  assert.deepEqual(env.post({ action: 'newJoin', secret: key(env), days: 'forever', label: 'c' }), { ok: false, error: 'too-many-codes' });
-  assert.equal(env.post({ action: 'newJoin', secret: key(env), days: 7, label: 'c' }).ok, true, 'dated codes still fine');
+  for (let i = 0; i < 20; i++) assert.equal(env.post({ action: 'newJoin', teacherKey: teacher(env), days: 'forever', label: 'c' }).ok, true);
+  assert.deepEqual(env.post({ action: 'newJoin', teacherKey: teacher(env), days: 'forever', label: 'c' }), { ok: false, error: 'too-many-codes' });
+  assert.equal(env.post({ action: 'newJoin', teacherKey: teacher(env), days: 7, label: 'c' }).ok, true, 'dated codes still fine');
 });
 
 test('pauseInbox stops joining, making codes and sending; resumeInbox turns it back on', () => {
   const env = ready();
-  const made = env.post({ action: 'newJoin', secret: key(env), days: 7, label: '3/4K' });
+  const made = env.post({ action: 'newJoin', teacherKey: teacher(env), days: 7, label: '3/4K' });
   env.run('pauseInbox()');
   assert.equal(env.get().paused, true);
   assert.deepEqual(env.post({ action: 'join', join: made.join }), { ok: false, error: 'paused' });
-  assert.deepEqual(env.post({ action: 'newJoin', secret: key(env), days: 7 }), { ok: false, error: 'paused' });
+  assert.deepEqual(env.post({ action: 'newJoin', teacherKey: teacher(env), days: 7 }), { ok: false, error: 'paused' });
   const before = rowsOf(env, 'WH_SHEET_ID').length;
   assert.deepEqual(env.post({ action: 'submit', tool: 'word-helper', secret: key(env), student: 'Ava', answer: 'hi' }), { ok: false, error: 'paused' });
   assert.equal(rowsOf(env, 'WH_SHEET_ID').length, before, 'nothing saved while paused');
@@ -512,4 +515,184 @@ test('recordings are refused when they are fakes, too big, or in the wrong slot'
   send('pagepal', { audio: { type: 'audio/wav', base64: WAV } });
   assert.equal([...env.google.files.values()].filter(f => f.name.endsWith('.wav')).length, 0, 'no audio saved through PagePal');
   assert.equal(rowsOf(env, 'PP_SHEET_ID')[0].length, 18, 'PagePal columns unchanged');
+});
+
+// ── Version 7: two keys, Settings, Class codes, limits ─
+
+const settingsTab = env => env.ss.sheets.find(s => String(s.id) === env.store.get('SETTINGS_TAB'));
+const codesTab = env => env.ss.sheets.find(s => String(s.id) === env.store.get('CODES_TAB'));
+const fresh = env => env.cache.clear(); // as if a minute has passed
+const send = (env, extra = {}) => env.post({ tool: 'word-helper', secret: key(env), student: 'Ava', answer: 'hi', ...extra });
+const admin = (env, op, extra = {}) => env.post({ action: 'admin', teacherKey: teacher(env), op, ...extra });
+
+test('the sending key (which every iPad has) cannot make codes or run the inbox', () => {
+  const env = ready();
+  assert.deepEqual(env.post({ action: 'newJoin', teacherKey: key(env), days: 7 }), { ok: false, error: 'wrong-code' });
+  assert.deepEqual(env.post({ action: 'newJoin', secret: key(env), days: 7 }), { ok: false, error: 'wrong-code' }, 'the old way is refused');
+  for (const op of ['status', 'setPaused', 'setLimits', 'cancelAllCodes', 'resetSendingKey']) {
+    assert.deepEqual(env.post({ action: 'admin', teacherKey: key(env), op, paused: true }), { ok: false, error: 'wrong-code' });
+  }
+  assert.equal(env.post({ action: 'admin', op: 'status' }).error, 'wrong-code');
+  assert.equal(admin(env, 'status').ok, true);
+});
+
+test('upgrading a version 6 inbox: iPads keep sending, the pause carries over, the teacher gets a teacher key', () => {
+  const env = load({ props: { KEY: 'k'.repeat(24), PAUSED: '1' } });
+  env.setup();
+  assert.equal(key(env), 'k'.repeat(24), 'sending key unchanged: joined iPads keep working');
+  assert.match(teacher(env), /^[0-9a-f]{24}$/);
+  assert.equal(env.get().paused, true, 'still paused');
+  assert.equal(settingsTab(env).get(2, 2).v, 'Paused');
+  assert.equal(env.store.get('PAUSED'), undefined);
+  admin(env, 'setPaused', { paused: false });
+  assert.equal(send(env).ok, true);
+});
+
+test('the Settings tab: defaults, a dropdown for the inbox, and changes picked up within a minute', () => {
+  const env = ready();
+  const tab = settingsTab(env);
+  assert.deepEqual(tab.text().slice(0, 5).map(r => r.slice(0, 2)), [
+    ['Setting', 'Value'], ['Inbox', 'On'], ['Sends per day (whole inbox)', 400], ['Sends per iPad per day', 30], ['Joins per day', 100]]);
+  assert.deepEqual([...tab.rules['2,2'].list], ['On', 'Paused']);
+  assert.match(tab.get(9, 2).link, /^https:\/\/evandevon\.github\.io\/classroom_inbox\/\?inbox=https%3A%2F%2Fscript\.google\.com/);
+  tab.put(2, 2, 'Paused');
+  assert.equal(env.get().paused, false, 'cached for up to a minute');
+  fresh(env);
+  assert.equal(env.get().paused, true);
+  assert.equal(send(env).error, 'paused');
+  tab.put(2, 2, 'On'); tab.put(3, 2, 'lots'); fresh(env);
+  const st = admin(env, 'status');
+  assert.equal(st.limits.sendsPerDay, 400, 'a silly value uses the default');
+  assert.match(st.problems[0], /"lots" isn't a whole number/);
+  assert.match(tab.get(3, 5).v, /using 400/);
+  tab.put(3, 2, 250); fresh(env);
+  assert.equal(admin(env, 'status').limits.sendsPerDay, 250);
+  assert.equal(tab.get(3, 5).v, '', 'note cleared once fixed');
+  assert.deepEqual(env.ss.formulaWrites, []);
+});
+
+test('sends per day and sends per iPad per day; older tools (no iPad ID) only count toward the total', () => {
+  const env = ready();
+  const tab = settingsTab(env);
+  tab.put(3, 2, 5); tab.put(4, 2, 2); fresh(env);
+  assert.equal(send(env, { device: 'ipad-aaaaaaaa' }).ok, true);
+  assert.equal(send(env, { device: 'ipad-aaaaaaaa', student: 'Someone else' }).ok, true);
+  assert.deepEqual(send(env, { device: 'ipad-aaaaaaaa', student: 'A new name' }), { ok: false, error: 'limit' }, 'a new name doesn’t help');
+  assert.match(tab.get(4, 4).v, /^\d{4}-\d\d-\d\d \d\d:\d\d$/, 'Last reached noted');
+  assert.equal(send(env, { device: 'ipad-bbbbbbbb' }).ok, true, 'another iPad is fine');
+  assert.equal(send(env).ok, true, 'no ID: counted in the total only');
+  assert.equal(send(env, { device: 'ipad-cccccccc' }).ok, true);
+  assert.deepEqual(send(env, { device: 'ipad-dddddddd' }), { ok: false, error: 'limit' }, 'daily total reached');
+  assert.match(tab.get(3, 4).v, /^\d{4}/);
+  const day = JSON.parse(env.store.get('DAYCOUNTS'));
+  assert.equal(day.sends, 5);
+  // The iPad ID is never written into a spreadsheet.
+  const all = JSON.stringify([...env.google.files.values()].map(f => f.sheets || [])) + JSON.stringify(env.ss.sheets.map(s => s.text()));
+  assert.ok(!all.includes('ipad-aaaaaaaa'));
+  // Tomorrow starts again.
+  env.store.set('DAYCOUNTS', JSON.stringify({ ...day, key: '20000101' }));
+  assert.equal(send(env, { device: 'ipad-aaaaaaaa' }).ok, true);
+});
+
+test('joins per day, and a class code limited to a number of iPads', () => {
+  const env = ready();
+  const made = env.post({ action: 'newJoin', teacherKey: teacher(env), days: 7, label: '3/4K', ipads: 2 });
+  assert.equal(made.ipads, 2);
+  assert.match(made.id, /^[0-9A-F]{6}$/);
+  assert.equal(env.post({ action: 'join', join: made.join }).ok, true);
+  assert.equal(env.post({ action: 'join', join: made.join }).ok, true);
+  assert.deepEqual(env.post({ action: 'join', join: made.join }), { ok: false, error: 'code-full' });
+  const row = codesTab(env).text()[1];
+  assert.deepEqual(row.slice(0, 2), [made.id, '3/4K']);
+  assert.deepEqual(row.slice(4, 7), [2, 2, false]);
+  assert.equal(codesTab(env).rules['2,7'], 'checkbox');
+  const st = admin(env, 'status');
+  assert.deepEqual(st.codes.map(c => [c.id, c.used, c.ipads]), [[made.id, 2, 2]]);
+
+  settingsTab(env).put(5, 2, 1); fresh(env);
+  const open = env.post({ action: 'newJoin', teacherKey: teacher(env), days: 7, label: '5/6L' });
+  assert.equal(env.post({ action: 'join', join: open.join }).error, 'limit', 'two joins today already, limit now 1');
+});
+
+test('ticking Cancel in the Class codes tab stops that code (others keep working)', () => {
+  const env = ready();
+  const a = env.post({ action: 'newJoin', teacherKey: teacher(env), days: 7, label: '=HYPERLINK("x")' });
+  const b = env.post({ action: 'newJoin', teacherKey: teacher(env), days: 'forever', label: '5/6L' });
+  const tab = codesTab(env);
+  assert.equal(tab.text().length >= 3, true);
+  assert.deepEqual(env.ss.formulaWrites, [], 'a class name can’t become a formula');
+  const rowA = tab.text().findIndex(r => r[0] === a.id) + 1;
+  tab.put(rowA, 7, true);
+  assert.deepEqual(env.post({ action: 'join', join: a.join }), { ok: false, error: 'expired-join' });
+  assert.equal(env.post({ action: 'join', join: b.join }).ok, true);
+  assert.deepEqual(tab.text().filter(r => /^[0-9A-F]{6}$/.test(r[0])).map(r => r[0]), [b.id], 'cancelled row removed');
+  assert.equal(tab.text()[1][3], 'Never (until cancelled)');
+});
+
+test('teacher page actions: pause and resume (even while paused), limits with a changed-elsewhere check, cancel, disconnect', () => {
+  const env = ready();
+  let st = admin(env, 'setPaused', { paused: true });
+  assert.equal(st.paused, true);
+  assert.equal(send(env).error, 'paused');
+  st = admin(env, 'setPaused', { paused: false });
+  assert.equal(st.paused, false);
+
+  st = admin(env, 'setLimits', { limits: { sendsPerDay: 300, sendsPerDevice: 20, joinsPerDay: 50 }, expect: st.limits });
+  assert.deepEqual(st.limits, { sendsPerDay: 300, sendsPerDevice: 20, joinsPerDay: 50 });
+  settingsTab(env).put(3, 2, 999); // changed in the sheet meanwhile
+  const clash = admin(env, 'setLimits', { limits: { sendsPerDay: 100 }, expect: st.limits });
+  assert.deepEqual(clash, { ok: false, error: 'changed', limits: { sendsPerDay: 999, sendsPerDevice: 20, joinsPerDay: 50 } });
+  st = admin(env, 'setLimits', { limits: { sendsPerDay: 100 }, expect: st.limits, force: true });
+  assert.equal(st.limits.sendsPerDay, 100);
+  assert.equal(admin(env, 'setLimits', { limits: { sendsPerDay: -5, joinsPerDay: 1e9 } }).limits.sendsPerDay, 100, 'out of range ignored');
+
+  const a = env.post({ action: 'newJoin', teacherKey: teacher(env), days: 7, label: 'A' });
+  env.post({ action: 'newJoin', teacherKey: teacher(env), days: 7, label: 'B' });
+  st = admin(env, 'cancelCode', { id: a.id });
+  assert.deepEqual(st.codes.map(c => c.label), ['B']);
+  st = admin(env, 'cancelAllCodes');
+  assert.deepEqual(st.codes, []);
+
+  const oldKey = key(env); const oldTeacher = teacher(env);
+  admin(env, 'resetSendingKey');
+  assert.notEqual(key(env), oldKey);
+  assert.equal(teacher(env), oldTeacher, 'teacher key unchanged');
+  assert.equal(env.post({ tool: 'word-helper', secret: oldKey, student: 'A', answer: 'x' }).error, 'wrong-code', 'old iPads disconnected');
+  assert.equal(admin(env, 'nonsense').error, 'bad-request');
+});
+
+test('a copied sheet (template or a colleague’s copy) gets its own keys, never the original’s', () => {
+  const store = new Map();
+  const first = load({ store, ss: new FakeSpreadsheet('ORIGINAL') });
+  first.setup();
+  const original = { key: key(first), teacher: teacher(first) };
+  const copy = load({ store: new Map(store), ss: new FakeSpreadsheet('COPY') }); // a copy brings the script's settings with it
+  copy.setup();
+  assert.notEqual(key(copy), original.key);
+  assert.notEqual(teacher(copy), original.teacher);
+  assert.equal(copy.store.get('SHEET_ID'), 'COPY');
+  first.setup(); // the original is untouched
+  assert.equal(key(first), original.key);
+});
+
+test('the sheet menu, pop-ups, and the template', () => {
+  const ui = {};
+  const env = load({ ui });
+  env.run('onOpen()');
+  assert.deepEqual(ui.menu.items.map(i => i[1]), ['setup', 'showStatus', 'pauseInbox', 'resumeInbox', 'cancelClassCodes', 'confirmResetCode']);
+  env.run('prepareTemplate()');
+  assert.ok(env.ss.getSheetByName('Start here'));
+  assert.equal(env.store.get('KEY'), undefined, 'the template has no keys');
+  env.setup();
+  assert.match(env.alerts.at(-1), /Your teacher key: [0-9a-f]{24}/);
+  env.run('prepareTemplate()');
+  assert.match(env.alerts.at(-1), /already a working inbox/);
+  ui.answer = 'NO';
+  const k = key(env);
+  env.run('confirmResetCode()');
+  assert.equal(key(env), k, 'No keeps the key');
+  ui.answer = 'YES';
+  env.run('confirmResetCode()');
+  assert.notEqual(key(env), k);
+  assert.equal(env.ss.sheets[0].name, 'Start here', 'Start here is the first tab');
 });

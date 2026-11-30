@@ -10,7 +10,7 @@ export const KNOWN_TOOLS = {
     icon: new URL('../icons/pagepal.png', import.meta.url).href,
     what: 'Worksheets: students read, type and talk on the page.',
     where: 'PagePal submissions › Class › Worksheet',
-    connect: 'Settings › Scan class QR code',
+    connect: 'Settings › Add a class',
   },
   'word-helper': {
     name: 'Word Helper',
@@ -18,7 +18,7 @@ export const KNOWN_TOOLS = {
     icon: new URL('../icons/word-helper.svg', import.meta.url).href,
     what: 'Writing, with word suggestions, spelling help and read-aloud.',
     where: 'Word Helper submissions › Class',
-    connect: 'Connect to my teacher',
+    connect: 'Settings › Add a class',
   },
 };
 

@@ -45,8 +45,11 @@ function toolButtons() {
     a.append(img, 'Open ' + t.name);
     $('#tool-buttons').append(a);
   });
-  $('#connect-hints').textContent = Object.values(KNOWN_TOOLS)
-    .map(t => `“${t.connect}” in ${t.name}`).join(' or ');
+  // "“Settings › Add a class” in PagePal or Word Helper" when they match.
+  const byStep = {};
+  Object.values(KNOWN_TOOLS).forEach(t => { (byStep[t.connect] ||= []).push(t.name); });
+  $('#connect-hints').textContent = Object.entries(byStep)
+    .map(([step, names]) => `“${step}” in ${names.join(' or ')}`).join(', or ');
 }
 
 async function connect() {

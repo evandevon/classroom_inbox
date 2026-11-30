@@ -1,5 +1,5 @@
 /**
- * Classroom Inbox (version 6)
+ * Classroom Inbox (version 7)
  * Receives work that students send from PagePal, Word Helper and other
  * Classroom Inbox tools. Everything lives in one folder in your Google Drive:
  *
@@ -9,54 +9,55 @@
  *     Word Helper submissions/    ← "Word Helper submissions" spreadsheet,
  *       Class/…pdf                  and PDFs by class
  *
- * This Google Sheet (the one the script is attached to) becomes the home
- * page: its Tools tab links to each tool's spreadsheet and folder, with a
- * count of what has arrived. One class QR code works for every tool.
- * You can rename the Classroom Inbox folder, or drag it anywhere in your
- * Drive: the script remembers folders by their ID, not their name.
+ * This Google Sheet (the one the script is attached to) is the control panel:
+ *   Start here   how to set up, and where things are
+ *   Tools        links to each tool's spreadsheet and folder, with counts
+ *   Settings     Inbox On/Paused, and the daily limits. Change them any time;
+ *                the inbox picks up a change within about a minute.
+ *   Class codes  every class QR code that still works: class, expiry, how
+ *                many iPads have joined. Tick Cancel to stop one.
+ * The "Classroom Inbox" menu (next to Help) does set-up and the switches.
  *
- * Set-up (the Classroom Inbox teacher page walks you through it):
- *   1. Paste this whole file into Extensions › Apps Script › Code.gs.
- *   2. Project Settings › tick "Show appsscript.json manifest file in editor",
- *      then replace appsscript.json with the one on the teacher page. That
- *      limits the script to this sheet and to files it creates itself.
- *   3. Click the + next to "Services" (left-hand side), choose
- *      "Google Sheets API", click Add.
- *   4. Run setup() and allow access. Read the summary in the Execution log.
- *   5. First time: Deploy › New deployment › Web app — Execute as: Me,
- *      Who has access: Anyone.
- *      Updating: Deploy › Manage deployments › pencil › Version: New version
- *      › Deploy. The address and your class QR codes stay the same.
+ * Set-up: the Classroom Inbox teacher page walks you through it
+ * (https://evandevon.github.io/classroom_inbox/). From the template sheet it's:
+ * Make a copy › Classroom Inbox › Set up › Deploy as a web app.
+ * By hand: paste this file into Extensions › Apps Script, replace
+ * appsscript.json, add the "Google Sheets API" service, run setup, deploy
+ * (Deploy › New deployment › Web app — Execute as: Me, Who has access: Anyone).
+ * Updating: paste the new file, run setup, then Deploy › Manage deployments ›
+ * pencil › Version: New version › Deploy. The address and QR codes stay the same.
+ *
+ * Two keys:
+ *   - The TEACHER KEY runs the inbox (class QR codes, pause, limits). Only the
+ *     teacher has it: Classroom Inbox › Show status and teacher key.
+ *   - The SENDING KEY lets an iPad send work, and nothing else. An iPad gets it
+ *     by joining with a class QR code; it is never in the QR code itself.
  *
  * Security, in brief:
- *   - Class QR codes carry a JOIN code, not the sending key. A photographed
- *     QR code stops working when it expires. "Forever" codes never expire:
- *     cancelClassCodes() stops them (and all other class codes).
- *   - Sending needs the KEY, which an iPad only receives by joining.
- *   - resetCode() makes a new key: every iPad must scan a new QR code.
+ *   - Class QR codes carry a JOIN code. Each code can expire, and can be
+ *     limited to a number of iPads. Cancelling stops it at once.
+ *   - Limits: sends per day (the whole inbox), sends per iPad per day, joins
+ *     per day, and a per-minute limit. The per-iPad limit uses a random ID
+ *     the iPad's browser makes; clearing website data resets it, so it is a
+ *     fair-use limit, and the daily total is the backstop.
  *   - Files must really be JPEG, PNG, PDF, or (for a tool that records)
  *     MP3, M4A or WAV, checked by their contents; 5 MB at most each.
- *     Sends are rate-limited.
- *   - The spreadsheets hold no formulas: students' text is stored as text
- *     (and stays text if downloaded as CSV), and links are plain links,
- *     only to files this script made.
- *   - Nothing can be read back through the web address.
- *   - The script can only open this sheet and files it made itself,
- *     never your other files.
+ *   - The spreadsheets hold no formulas: students' text is stored as text,
+ *     and links are plain links, only to files this script made.
+ *   - Nothing can be read back through the web address without the teacher key.
+ *   - The script can only open this sheet and files it made itself.
  *
- * Turning it off (pick one, in the function menu at the top, then Run):
- *   - cancelClassCodes(): new iPads can't join; joined iPads still send.
- *   - pauseInbox() / resumeInbox(): stop receiving anything for now, and
- *     turn it back on later. Same address, code and QR codes.
- *   - resetCode(): new secret code; every iPad must scan a new QR code.
- *   - For good: Deploy › Manage deployments › Archive. The web address then
- *     stops working. Your sheets and PDFs stay in your Drive until you
- *     delete them.
+ * Turning it off: Classroom Inbox menu (or the teacher page):
+ *   - Pause / Resume: stop receiving anything for now (Settings › Inbox).
+ *   - Cancel all class codes: new iPads can't join; joined iPads still send.
+ *   - Disconnect every iPad: a new sending key; every iPad must join again.
+ *   - For good: Deploy › Manage deployments › Archive. The web address stops
+ *     working. Your sheets and PDFs stay in your Drive until you delete them.
  *
- * Adding a tool: add one entry to TOOLS below, run setup(), deploy a new version.
+ * Adding a tool: add one entry to TOOLS below, run setup, deploy a new version.
  */
 
-const VERSION = 6;
+const VERSION = 7;
 const TOP_FOLDER_NAME = 'Classroom Inbox';
 const HOME_TAB_NAME = 'Tools';
 const OLD_TAB_NAME = 'Submissions';              // PagePal's tab in this sheet, versions 1–4
@@ -64,9 +65,22 @@ const OLD_TAB_RENAME = 'PagePal (before v5)';
 const MAX_FILE_BYTES = 5 * 1024 * 1024;          // a page picture is usually 0.2–0.5 MB
 const MAX_BODY_CHARS = 16 * 1024 * 1024;         // whole request, as text
 const MAX_PER_MINUTE = 60;                       // a class of 30 sending at once is fine
-const MAX_PER_DAY = 1500;
 const MAX_FOREVER_CODES = 20;                    // never-expiring class codes kept at once
 const MAX_JOIN_DAYS = 80;                        // about one school term
+const MAX_CODE_IPADS = 500;                      // most iPads one class code can be limited to
+const SETTINGS_TAB_NAME = 'Settings';
+const CODES_TAB_NAME = 'Class codes';
+const START_TAB_NAME = 'Start here';
+const TEACHER_PAGE = 'https://evandevon.github.io/classroom_inbox/';
+// Daily limits: defaults, and the most a teacher can set. Changed in the Settings tab.
+const LIMITS = {
+  sendsPerDay:    { label: 'Sends per day (whole inbox)', def: 400, max: 5000,
+    about: 'All sends from every class together. Once reached, students are told to try again tomorrow.' },
+  sendsPerDevice: { label: 'Sends per iPad per day', def: 30, max: 500,
+    about: 'Stops one iPad using up the day. Fair use, not a lock: clearing website data resets it.' },
+  joinsPerDay:    { label: 'Joins per day', def: 100, max: 2000,
+    about: 'iPads joining with a class QR code or link.' },
+};
 
 // ── The tools ──────────────────────────────────────────
 // One entry per tool. Each says where its work goes and how a submission
@@ -189,13 +203,18 @@ function fileType_(type) {
 // ── Things you run from the editor ─────────────────────
 
 /**
- * Makes (or checks) everything: the secret code, the Classroom Inbox folder,
- * each tool's folder and spreadsheet, and the Tools tab. Moves PagePal's old
- * rows across once. Safe to run again at any time.
+ * Makes (or checks) everything: the two keys, the Classroom Inbox folder,
+ * each tool's folder and spreadsheet, and the Start here, Tools, Settings and
+ * Class codes tabs. Moves PagePal's old rows across once. Safe to run again.
  */
 function setup() {
   const props = PropertiesService.getScriptProperties();
+  forgetIfCopied_(props);
   if (!props.getProperty('KEY')) props.setProperty('KEY', newCode_(24));
+  // Version 7 splits the keys. An older inbox's secret stays as the sending
+  // key (joined iPads keep working); the teacher gets a new teacher key.
+  if (!props.getProperty('TEACHER_KEY')) props.setProperty('TEACHER_KEY', newCode_(24));
+  props.setProperty('SHEET_ID', SpreadsheetApp.getActiveSpreadsheet().getId());
   const notes = [];
   try {
     topFolderId_();
@@ -207,24 +226,47 @@ function setup() {
     moveOldRows_(notes);
     Object.keys(TOOLS).forEach(recount_);
     writeHome_();
+    writeSettings_();
+    withLock_(syncCodes_);
+    writeStart_();
   } catch (err) {
     if (/Sheets API/.test(err.message)) {
-      Logger.log('One more switch to turn on: in the Apps Script editor, click the + next to "Services" ' +
-        '(left-hand side), choose "Google Sheets API", click Add, then run setup again.\n' +
+      say_('One more switch to turn on: in the Apps Script editor (Extensions › Apps Script), click the + next to "Services" ' +
+        '(left-hand side), choose "Google Sheets API", click Add, then run Set up again.\n' +
         '(It lets this script fill in the spreadsheets it makes; it still can\'t open your other files.)');
     } else {
-      Logger.log('Set-up stopped part-way: ' + err.message +
-        '\nCheck that appsscript.json was replaced as the guide shows, then run setup again. ' +
+      say_('Set-up stopped part-way: ' + err.message +
+        '\nCheck that appsscript.json was replaced as the guide shows, then run Set up again. ' +
         'Running it again is safe: it carries on from where it stopped.');
     }
     throw err;
   }
   logStatus_(notes);
+  say_('Classroom Inbox is set up.\n\nYour teacher key: ' + props.getProperty('TEACHER_KEY') +
+    '\n\nNext: Extensions › Apps Script › Deploy (see the "' + START_TAB_NAME + '" tab). ' +
+    'Keep the teacher key private: it runs your inbox. See it again any time with Classroom Inbox › Show status and teacher key.', true);
 }
 
-/** Show the set-up summary again (where work goes, and the secret code). */
+/**
+ * A copied sheet brings the script's settings with it, keys included. If this
+ * isn't the sheet the inbox was set up in, start fresh so the copy gets its
+ * own keys and folders (the original inbox is untouched).
+ */
+function forgetIfCopied_(props) {
+  const was = props.getProperty('SHEET_ID');
+  if (was && was !== SpreadsheetApp.getActiveSpreadsheet().getId()) props.deleteAllProperties();
+}
+
+/** Show the set-up summary again (where work goes, and the teacher key). */
 function showStatus() {
   logStatus_([]);
+  const props = PropertiesService.getScriptProperties();
+  say_('Classroom Inbox (version ' + VERSION + ')\n\n' +
+    'Inbox: ' + (settings_().paused ? 'PAUSED' : 'On') + '\n' +
+    'Class codes working now: ' + Object.keys(liveJoins_()).length + '\n\n' +
+    'Your teacher key: ' + (props.getProperty('TEACHER_KEY') || '(run Set up first)') + '\n' +
+    'Web address: ' + (webAppUrl_() || '(not deployed yet)') + '\n\n' +
+    'Use both on the Classroom Inbox teacher page: ' + TEACHER_PAGE, true);
 }
 
 /**
@@ -232,36 +274,94 @@ function showStatus() {
  * iPads that already joined keep sending; new iPads need a new QR code.
  */
 function cancelClassCodes() {
-  PropertiesService.getScriptProperties().deleteProperty('JOINS');
-  Logger.log('All class QR codes and links are cancelled. iPads that already joined still send work.\n' +
+  withLock_(function () {
+    PropertiesService.getScriptProperties().deleteProperty('JOINS');
+    writeCodes_({});
+  });
+  say_('All class QR codes and links are cancelled. iPads that already joined still send work.\n' +
     'Make a new class QR code on the Classroom Inbox teacher page when you need one.');
 }
 
 /** Turn the inbox off for now. Nothing is received until resumeInbox is run. */
 function pauseInbox() {
-  PropertiesService.getScriptProperties().setProperty('PAUSED', '1');
-  Logger.log('The inbox is paused. Students who send work are told your inbox is turned off, and nothing is saved.\n' +
-    'Run resumeInbox to turn it back on. Your web address, secret code and class QR codes stay the same.');
+  setPaused_(true);
+  say_('The inbox is paused. Students who send work are told your inbox is turned off, and nothing is saved.\n' +
+    'Resume it from the Classroom Inbox menu, the teacher page, or the Settings tab. Your web address, keys and class QR codes stay the same.');
 }
 
 /** Turn the inbox back on after pauseInbox. */
 function resumeInbox() {
-  PropertiesService.getScriptProperties().deleteProperty('PAUSED');
-  Logger.log('The inbox is on again.');
+  setPaused_(false);
+  say_('The inbox is on again.');
 }
 
-function isPaused_() {
-  return PropertiesService.getScriptProperties().getProperty('PAUSED') === '1';
-}
-
-/** New secret code. Every iPad must scan a new class QR code afterwards. */
+/**
+ * Disconnect every iPad: a new sending key, and every class code cancelled.
+ * Every iPad must join again with a new class QR code. The teacher key stays.
+ */
 function resetCode() {
+  withLock_(resetSendingKey_);
+  say_('Every iPad is disconnected: there is a new sending key, and all class codes are cancelled.\n' +
+    'Make a new class QR code on the teacher page; students join again with it. Your teacher key hasn\'t changed.');
+}
+
+function resetSendingKey_() {
   const props = PropertiesService.getScriptProperties();
   props.setProperty('KEY', newCode_(24));
   props.deleteProperty('JOINS');
-  Logger.log('New secret code: ' + props.getProperty('KEY') +
-    '\nOn the Classroom Inbox teacher page, connect with the new code and make a new class QR code. ' +
-    'Students scan it again.');
+  writeCodes_({});
+}
+
+/** For whoever keeps the template sheet: add the Start here tab, and nothing else. */
+function prepareTemplate() {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('KEY')) {
+    say_('This sheet is already a working inbox, so it can\'t be the template. ' +
+      'Make the template in a new sheet: paste the script, add the Google Sheets API service, then run prepareTemplate.');
+    return;
+  }
+  writeStart_();
+  say_('The template is ready. Share it (Viewer) with the teachers who need it; they use File › Make a copy. ' +
+    'Don\'t run Set up in the template itself.');
+}
+
+/** Tell the teacher: a pop-up when run from the sheet's menu, and the Execution log either way. */
+function say_(message, quietLog) {
+  if (!quietLog) Logger.log(message);
+  try {
+    const ui = SpreadsheetApp.getUi();
+    ui.alert('Classroom Inbox', message, ui.ButtonSet.OK);
+  } catch (err) { /* run from the editor: no pop-up */ }
+}
+
+/** The Classroom Inbox menu in the sheet. */
+function onOpen() {
+  try {
+    SpreadsheetApp.getUi().createMenu('Classroom Inbox')
+      .addItem('Set up or update', 'setup')
+      .addItem('Show status and teacher key', 'showStatus')
+      .addSeparator()
+      .addItem('Pause inbox', 'pauseInbox')
+      .addItem('Resume inbox', 'resumeInbox')
+      .addItem('Cancel all class codes', 'cancelClassCodes')
+      .addItem('Disconnect every iPad (new sending key)', 'confirmResetCode')
+      .addToUi();
+  } catch (err) { /* not opened in the sheet */ }
+}
+
+function confirmResetCode() {
+  try {
+    const ui = SpreadsheetApp.getUi();
+    const answer = ui.alert('Disconnect every iPad?',
+      'Every iPad will need to join again with a new class QR code. Work already received is kept.', ui.ButtonSet.YES_NO);
+    if (answer !== ui.Button.YES) return;
+  } catch (err) { /* from the editor: go ahead */ }
+  resetCode();
+}
+
+/** The web app's address, once deployed. */
+function webAppUrl_() {
+  try { return ScriptApp.getService().getUrl() || ''; } catch (err) { return ''; }
 }
 
 // ── The web app ────────────────────────────────────────
@@ -269,7 +369,7 @@ function resetCode() {
 /** Visiting the address in a browser: a quick "is it working?" check. Reveals nothing. */
 function doGet() {
   // app stays 'PagePal Inbox': Word Helper and older PagePal pages look for it.
-  return json_({ ok: true, app: 'PagePal Inbox', name: 'Classroom Inbox', version: VERSION, tools: Object.keys(TOOLS), paused: isPaused_() });
+  return json_({ ok: true, app: 'PagePal Inbox', name: 'Classroom Inbox', version: VERSION, tools: Object.keys(TOOLS), paused: settings_().paused });
 }
 
 function doPost(e) {
@@ -279,8 +379,10 @@ function doPost(e) {
   try { data = JSON.parse(body || '{}'); } catch (err) { return json_({ ok: false, error: 'bad-request' }); }
   if (!data || typeof data !== 'object') return json_({ ok: false, error: 'bad-request' });
   try {
-    if (isPaused_()) return json_({ ok: false, error: 'paused' });
     if (!withLock_(underRateLimit_)) return json_({ ok: false, error: 'busy' });
+    // The teacher page works even while paused (it's how you resume).
+    if (data.action === 'admin') return json_(withLock_(function () { return admin_(data); }));
+    if (settings_().paused) return json_({ ok: false, error: 'paused' });
     if (data.action === 'join') return json_(withLock_(function () { return join_(data); }));
     if (data.action === 'newJoin') return json_(withLock_(function () { return newJoin_(data); }));
     return json_(submit_(data));
@@ -302,32 +404,47 @@ function withLock_(fn) {
 
 // ── Joining (class QR codes) ───────────────────────────
 
-/** The teacher page asks for a join code (proving it knows the key). */
+/** The teacher key? (Never the sending key: iPads have that.) */
+function isTeacher_(data) {
+  return sameCode_(data && data.teacherKey, PropertiesService.getScriptProperties().getProperty('TEACHER_KEY'));
+}
+
+/**
+ * The teacher page asks for a class code. days: 1–80, or 'forever' (lasts
+ * until cancelled; expires is then 0). ipads: how many iPads may join with it
+ * (0 or missing = no limit).
+ */
 function newJoin_(data) {
+  if (!isTeacher_(data)) return { ok: false, error: 'wrong-code' };
   const props = PropertiesService.getScriptProperties();
-  if (!sameCode_(data.secret, props.getProperty('KEY'))) return { ok: false, error: 'wrong-code' };
-  // days: 1–80, or 'forever' (lasts until cancelClassCodes or resetCode; expires is then 0)
   const forever = data.days === 'forever';
   const days = Math.max(1, Math.min(MAX_JOIN_DAYS, Number(data.days) || 7));
-  const joins = liveJoins_();
+  const ipads = Math.max(0, Math.min(MAX_CODE_IPADS, Math.floor(Number(data.ipads) || 0)));
+  const joins = syncCodes_();
   if (forever) {
     const kept = Object.keys(joins).filter(function (k) { return joins[k].forever; });
     if (kept.length >= MAX_FOREVER_CODES) return { ok: false, error: 'too-many-codes' };
   }
   const join = newCode_(16);
   const expires = forever ? 0 : Date.now() + days * 86400000;
-  joins[join] = forever ? { exp: 0, forever: true, label: text_(data.label, 80) } : { exp: expires, label: text_(data.label, 80) };
+  joins[join] = { id: publicId_(joins), exp: expires, forever: forever, label: text_(data.label, 80), made: Date.now(), max: ipads, used: 0 };
   props.setProperty('JOINS', JSON.stringify(joins));
-  return { ok: true, join: join, expires: expires };
+  writeCodes_(joins);
+  return { ok: true, join: join, expires: expires, id: joins[join].id, ipads: ipads };
 }
 
 /** An iPad scanned a class QR code: swap the join code for the sending key. */
 function join_(data) {
   const props = PropertiesService.getScriptProperties();
-  const joins = liveJoins_();
+  const joins = syncCodes_(); // picks up Cancel ticks in the Class codes tab
   const code = String(data.join || '');
   const entry = Object.prototype.hasOwnProperty.call(joins, code) ? joins[code] : null;
   if (!entry) return { ok: false, error: 'expired-join' };
+  if (entry.max && (entry.used || 0) >= entry.max) return { ok: false, error: 'code-full' };
+  if (!countToday_('joins', '', settings_().joinsPerDay)) { noteLimit_('joinsPerDay'); return { ok: false, error: 'limit' }; }
+  entry.used = (entry.used || 0) + 1;
+  props.setProperty('JOINS', JSON.stringify(joins));
+  writeCodes_(joins);
   return { ok: true, key: props.getProperty('KEY'), name: entry.label };
 }
 
@@ -341,6 +458,69 @@ function liveJoins_() {
   return joins;
 }
 
+/** A short, shareable name for a code (shown in the Class codes tab; it can't be used to join). */
+function publicId_(joins) {
+  const taken = {};
+  Object.keys(joins).forEach(function (k) { taken[joins[k].id] = true; });
+  let id;
+  do { id = newCode_(8).slice(0, 6).toUpperCase(); } while (taken[id]);
+  return id;
+}
+
+// ── The teacher page (needs the teacher key) ───────────
+
+function admin_(data) {
+  if (!isTeacher_(data)) return { ok: false, error: 'wrong-code' };
+  const op = String(data.op || 'status');
+  if (op === 'setPaused') setPaused_(!!data.paused);
+  else if (op === 'setLimits') {
+    const now = settings_(true);
+    const expect = data.expect || {};
+    const changed = Object.keys(LIMITS).filter(function (k) { return expect[k] !== undefined && Number(expect[k]) !== now[k]; });
+    if (changed.length && !data.force) return { ok: false, error: 'changed', limits: limitsOf_(now) };
+    writeLimits_(data.limits || {});
+  } else if (op === 'cancelCode') {
+    const joins = syncCodes_();
+    Object.keys(joins).forEach(function (k) { if (joins[k].id === String(data.id || '')) delete joins[k]; });
+    PropertiesService.getScriptProperties().setProperty('JOINS', JSON.stringify(joins));
+    writeCodes_(joins);
+  } else if (op === 'cancelAllCodes') {
+    PropertiesService.getScriptProperties().deleteProperty('JOINS');
+    writeCodes_({});
+  } else if (op === 'resetSendingKey') {
+    resetSendingKey_();
+  } else if (op !== 'status') {
+    return { ok: false, error: 'bad-request' };
+  }
+  return adminStatus_();
+}
+
+function adminStatus_() {
+  const s = settings_(true);
+  const joins = syncCodes_();
+  const day = dayCounts_();
+  const url = webAppUrl_();
+  if (url) writeTeacherLink_(url);
+  return {
+    ok: true,
+    version: VERSION,
+    paused: s.paused,
+    limits: limitsOf_(s),
+    problems: s.problems,
+    today: { sends: day.sends || 0, joins: day.joins || 0 },
+    codes: Object.keys(joins).map(function (k) {
+      const j = joins[k];
+      return { id: j.id, label: j.label, made: j.made || 0, expires: j.exp || 0, used: j.used || 0, ipads: j.max || 0 };
+    }).sort(function (a, b) { return b.made - a.made; }),
+  };
+}
+
+function limitsOf_(s) {
+  const out = {};
+  Object.keys(LIMITS).forEach(function (k) { out[k] = s[k]; });
+  return out;
+}
+
 // ── Receiving work ─────────────────────────────────────
 
 function submit_(data) {
@@ -350,6 +530,8 @@ function submit_(data) {
   const toolName = data.tool === undefined ? 'pagepal' : String(data.tool);
   const t = toolOf_(toolName);
   if (!t) return { ok: false, error: 'bad-request' };
+  const limited = withLock_(function () { return sendLimit_(data.device); });
+  if (limited) { noteLimit_(limited); return { ok: false, error: 'limit' }; }
 
   const tz = Session.getScriptTimeZone();
   const now = new Date();
@@ -822,38 +1004,274 @@ function logStatus_(notes) {
   const live = liveJoins_();
   const forever = Object.keys(live).filter(function (k) { return live[k].forever; }).length;
   lines.push('Class QR codes working now: ' + Object.keys(live).length +
-    (forever ? ' (' + forever + ' never expire; run cancelClassCodes to stop them)' : ''));
-  if (isPaused_()) lines.push('The inbox is PAUSED: nothing is being received. Run resumeInbox to turn it back on.');
+    (forever ? ' (' + forever + ' never expire; cancel them in the "' + CODES_TAB_NAME + '" tab)' : ''));
+  if (settings_().paused) lines.push('The inbox is PAUSED: nothing is being received. Resume it from the Classroom Inbox menu or the Settings tab.');
   if (notes.length) {
     lines.push('', 'Also:');
     notes.forEach(function (n) { lines.push('  - ' + n); });
   }
   lines.push('',
-    'Your secret code is: ' + props.getProperty('KEY'),
-    'Paste it into the Classroom Inbox teacher page to make your class QR code. Keep it private.',
+    'Your teacher key is: ' + props.getProperty('TEACHER_KEY'),
+    'Use it on the Classroom Inbox teacher page (' + TEACHER_PAGE + ') to make class QR codes and run the inbox. Keep it private.',
+    '(iPads get a separate sending key when they join. It can only send work.)',
     '',
     'Next: deploy. First time: Deploy › New deployment › Web app (Execute as: Me, Who has access: Anyone).',
     'Updating: Deploy › Manage deployments › pencil › Version: New version › Deploy.');
   Logger.log(lines.join('\n'));
 }
 
+// ── The Settings tab ───────────────────────────────────
+// Setting | Value | About | Last reached. The script reads it (at most once a
+// minute, cached), so a teacher can change it any time. A blank or silly
+// value falls back to the default, with a note beside it.
+
+const SETTINGS_ROWS = ['inbox', 'sendsPerDay', 'sendsPerDevice', 'joinsPerDay'];
+
+function settingsTab_(create) {
+  return tabById_('SETTINGS_TAB', SETTINGS_TAB_NAME, create);
+}
+
+function tabById_(prop, name, create, index) {
+  const props = PropertiesService.getScriptProperties();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const id = props.getProperty(prop);
+  if (id !== null) {
+    const sheets = ss.getSheets();
+    for (let i = 0; i < sheets.length; i++) if (String(sheets[i].getSheetId()) === id) return sheets[i];
+  }
+  if (!create) return null;
+  let sheet = ss.getSheetByName(name);
+  if (!sheet) sheet = index === undefined ? ss.insertSheet(name) : ss.insertSheet(name, index);
+  props.setProperty(prop, String(sheet.getSheetId()));
+  return sheet;
+}
+
+/** Set-up: lay out the Settings tab, keeping any values already there. */
+function writeSettings_() {
+  const had = settings_(true);
+  const props = PropertiesService.getScriptProperties();
+  const oldPaused = props.getProperty('PAUSED') === '1'; // version 6 kept it here
+  props.deleteProperty('PAUSED');
+  const sheet = settingsTab_(true);
+  sheet.clear();
+  sheet.getRange(1, 1, 1, 4).setValues([['Setting', 'Value', 'About', 'Last reached']]).setFontWeight('bold');
+  sheet.setFrozenRows(1);
+  sheet.getRange(2, 1, 1, 3).setValues([['Inbox', had.paused || oldPaused ? 'Paused' : 'On',
+    'On: receiving work. Paused: nothing is received or joined, and students are told your inbox is turned off.']]);
+  sheet.getRange(2, 2).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(['On', 'Paused'], true).build());
+  Object.keys(LIMITS).forEach(function (k, i) {
+    const L = LIMITS[k];
+    sheet.getRange(3 + i, 1, 1, 3).setValues([[L.label, had[k], L.about + ' Default ' + L.def + '.']]);
+  });
+  sheet.getRange(8, 1).setValue('Changes take effect within about a minute. The Classroom Inbox teacher page shows and changes the same values.');
+  writeTeacherLink_(webAppUrl_());
+  forgetSettings_();
+}
+
+/** Row 9: a link to the teacher page, with this inbox's address filled in. */
+function writeTeacherLink_(url) {
+  const sheet = settingsTab_(false);
+  if (!sheet) return;
+  sheet.getRange(9, 1).setValue('Teacher page');
+  const link = TEACHER_PAGE + (url ? '?inbox=' + encodeURIComponent(url) : '');
+  sheet.getRange(9, 2).setRichTextValue(SpreadsheetApp.newRichTextValue().setText('Open the Classroom Inbox teacher page').setLinkUrl(link).build());
+}
+
+/**
+ * The current settings: {paused, sendsPerDay, sendsPerDevice, joinsPerDay, problems}.
+ * Cached for a minute (fresh = read the tab now).
+ */
+function settings_(fresh) {
+  const cache = CacheService.getScriptCache();
+  if (!fresh) {
+    const hit = cache.get('settings');
+    if (hit) { try { return JSON.parse(hit); } catch (err) { /* read again */ } }
+  }
+  const out = { paused: PropertiesService.getScriptProperties().getProperty('PAUSED') === '1', problems: [] };
+  Object.keys(LIMITS).forEach(function (k) { out[k] = LIMITS[k].def; });
+  const sheet = settingsTab_(false);
+  if (sheet) {
+    const vals = sheet.getRange(2, 2, 4, 1).getValues().map(function (r) { return r[0]; });
+    out.paused = String(vals[0]).trim().toLowerCase() === 'paused';
+    const notes = [['']];
+    Object.keys(LIMITS).forEach(function (k, i) {
+      const raw = vals[i + 1];
+      const n = Number(raw);
+      if (raw !== '' && raw !== null && isFinite(n) && n >= 0 && Math.floor(n) === n && n <= LIMITS[k].max) out[k] = n;
+      else out.problems.push(LIMITS[k].label + ': "' + raw + '" isn\'t a whole number from 0 to ' + LIMITS[k].max + ', so ' + LIMITS[k].def + ' is used.');
+    });
+    // Note a bad value beside its cell (column E), clear the note when fixed.
+    Object.keys(LIMITS).forEach(function (k, i) {
+      const raw = vals[i + 1];
+      const bad = out[k] === LIMITS[k].def && String(raw) !== String(LIMITS[k].def);
+      sheet.getRange(3 + i, 5).setValue(bad ? 'Not a whole number from 0 to ' + LIMITS[k].max + ': using ' + LIMITS[k].def : '');
+    });
+  }
+  cache.put('settings', JSON.stringify(out), 60);
+  return out;
+}
+
+function forgetSettings_() { CacheService.getScriptCache().remove('settings'); }
+
+function setPaused_(paused) {
+  const sheet = settingsTab_(false);
+  if (sheet) sheet.getRange(2, 2).setValue(paused ? 'Paused' : 'On');
+  else if (paused) PropertiesService.getScriptProperties().setProperty('PAUSED', '1');
+  else PropertiesService.getScriptProperties().deleteProperty('PAUSED');
+  forgetSettings_();
+}
+
+function writeLimits_(limits) {
+  const sheet = settingsTab_(true);
+  if (sheet.getRange(1, 1).getValue() !== 'Setting') writeSettings_();
+  Object.keys(LIMITS).forEach(function (k, i) {
+    if (limits[k] === undefined) return;
+    const n = Math.floor(Number(limits[k]));
+    if (isFinite(n) && n >= 0 && n <= LIMITS[k].max) sheet.getRange(3 + i, 2).setValue(n);
+  });
+  forgetSettings_();
+}
+
+/** A limit was reached: note when, beside it in the Settings tab. */
+function noteLimit_(which) {
+  try {
+    const sheet = settingsTab_(false);
+    if (!sheet) return;
+    const row = 3 + Object.keys(LIMITS).indexOf(which);
+    sheet.getRange(row, 4).setValue(Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm'));
+  } catch (err) { /* never stop a reply over a note */ }
+}
+
+// ── The Class codes tab ────────────────────────────────
+// One row per class code that still works. The script rewrites it whenever
+// codes change; the teacher only ticks Cancel.
+
+const CODES_HEADERS = ['Code', 'Class', 'Made', 'Expires', 'iPads joined', 'iPad limit', 'Cancel'];
+
+function codesTab_(create) {
+  return tabById_('CODES_TAB', CODES_TAB_NAME, create);
+}
+
+/** Read Cancel ticks from the tab, drop those codes (and expired ones), and return what's left. */
+function syncCodes_() {
+  const props = PropertiesService.getScriptProperties();
+  const joins = liveJoins_();
+  let changed = false;
+  Object.keys(joins).forEach(function (k) { if (!joins[k].id) { joins[k].id = publicId_(joins); changed = true; } });
+  const sheet = codesTab_(false);
+  if (sheet && sheet.getLastRow() > 1) {
+    const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, CODES_HEADERS.length).getValues();
+    const cancel = {};
+    rows.forEach(function (r) { if (r[6] === true || String(r[6]).toLowerCase() === 'true') cancel[String(r[0])] = true; });
+    Object.keys(joins).forEach(function (k) { if (cancel[joins[k].id]) { delete joins[k]; changed = true; } });
+  }
+  const stored = props.getProperty('JOINS') || '{}';
+  if (changed || JSON.stringify(joins) !== stored) {
+    props.setProperty('JOINS', JSON.stringify(joins));
+    changed = true;
+  }
+  if (changed || (sheet && sheet.getLastRow() - 1 !== Object.keys(joins).length)) writeCodes_(joins);
+  return joins;
+}
+
+function writeCodes_(joins) {
+  const sheet = codesTab_(true);
+  const tz = Session.getScriptTimeZone();
+  const when = function (ms) { return ms ? Utilities.formatDate(new Date(ms), tz, 'yyyy-MM-dd HH:mm') : ''; };
+  sheet.clear();
+  sheet.getRange(1, 1, 1, CODES_HEADERS.length).setValues([CODES_HEADERS]).setFontWeight('bold');
+  sheet.setFrozenRows(1);
+  const list = Object.keys(joins).map(function (k) { return joins[k]; })
+    .sort(function (a, b) { return (b.made || 0) - (a.made || 0); });
+  if (list.length) {
+    sheet.getRange(2, 1, list.length, CODES_HEADERS.length).setValues(list.map(function (j) {
+      return [j.id, csvSafe_(String(j.label || '')), when(j.made), j.forever || !j.exp ? 'Never (until cancelled)' : when(j.exp),
+        j.used || 0, j.max ? j.max : 'No limit', false];
+    }));
+    sheet.getRange(2, 7, list.length, 1).insertCheckboxes();
+  }
+  sheet.getRange(list.length + 3, 1).setValue(list.length
+    ? 'Tick Cancel to stop a code: no more iPads can join with it (within a minute). iPads that already joined keep sending.'
+    : 'No class codes are working. Make one on the Classroom Inbox teacher page.');
+}
+
+// ── The Start here tab ─────────────────────────────────
+
+function writeStart_() {
+  const sheet = tabById_('START_TAB', START_TAB_NAME, true, 0);
+  const props = PropertiesService.getScriptProperties();
+  const ready = !!props.getProperty('KEY');
+  const url = webAppUrl_();
+  const lines = [
+    ['Classroom Inbox: receives students\' work from PagePal and Word Helper, into your own Google Drive.'],
+    [''],
+    ['Setting up (once)'],
+    ['1. ' + (ready ? 'Done: set up.' : 'Menu: Classroom Inbox › Set up or update. Allow access when Google asks (Advanced › Go to… if it warns you: it\'s your own copy).')],
+    ['2. ' + (url ? 'Done: deployed.' : 'Extensions › Apps Script › Deploy › New deployment › type: Web app. Execute as: Me. Who has access: Anyone. Deploy, then copy the web app URL (ends in /exec).')],
+    ['3. Classroom Inbox › Show status and teacher key. Keep the teacher key private.'],
+    ['4. Open ' + TEACHER_PAGE + ', paste the web app URL and teacher key, and make a class QR code.'],
+    [''],
+    ['Every day'],
+    ['Tools tab: links to each tool\'s spreadsheet and folder. Settings tab: pause the inbox, change daily limits. Class codes tab: see and cancel class QR codes.'],
+    [''],
+    ['Updating the script later: paste the new script into Apps Script, run Set up or update, then Deploy › Manage deployments › pencil › Version: New version › Deploy. Nothing else changes.'],
+  ];
+  sheet.clear();
+  sheet.getRange(1, 1, lines.length, 1).setValues(lines);
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (ss.getSheets()[0].getSheetId() !== sheet.getSheetId()) { ss.setActiveSheet(sheet); ss.moveActiveSheet(1); }
+  [1, 3, 9].forEach(function (r) { sheet.getRange(r, 1).setFontWeight('bold'); });
+}
+
 // ── Helpers ────────────────────────────────────────────
 
-/** Limits how fast the sheets can be filled, so a leaked code can't flood them. */
+/** Every request: at most MAX_PER_MINUTE a minute, whatever it is. */
 function underRateLimit_() {
   const cache = CacheService.getScriptCache();
   const minuteKey = 'm' + Math.floor(Date.now() / 60000);
   const perMinute = Number(cache.get(minuteKey) || 0) + 1;
   cache.put(minuteKey, String(perMinute), 120);
-  if (perMinute > MAX_PER_MINUTE) return false;
-  const props = PropertiesService.getScriptProperties();
-  const dayKey = 'day-' + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyyMMdd');
-  let day = { key: '', n: 0 };
-  try { day = JSON.parse(props.getProperty('DAYCOUNT') || '{"key":"","n":0}'); } catch (err) { /* reset */ }
-  if (day.key !== dayKey) day = { key: dayKey, n: 0 };
-  day.n += 1;
-  props.setProperty('DAYCOUNT', JSON.stringify(day));
-  return day.n <= MAX_PER_DAY;
+  return perMinute <= MAX_PER_MINUTE;
+}
+
+/** Today's counts: { key: date, sends, joins, devices: {id: n} }. Cleared each day. */
+function dayCounts_() {
+  const dayKey = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyyMMdd');
+  let day = null;
+  try { day = JSON.parse(PropertiesService.getScriptProperties().getProperty('DAYCOUNTS') || 'null'); } catch (err) { day = null; }
+  if (!day || day.key !== dayKey) day = { key: dayKey, sends: 0, joins: 0, devices: {} };
+  return day;
+}
+
+function saveDayCounts_(day) {
+  PropertiesService.getScriptProperties().setProperty('DAYCOUNTS', JSON.stringify(day));
+}
+
+/** Count one more join (if under the limit). */
+function countToday_(what, unused, limit) {
+  const day = dayCounts_();
+  if ((day[what] || 0) >= limit) return false;
+  day[what] = (day[what] || 0) + 1;
+  saveDayCounts_(day);
+  return true;
+}
+
+/**
+ * Count one more send, or say which limit stops it ('sendsPerDay' or
+ * 'sendsPerDevice'). device is the random ID the iPad's browser made; it is
+ * kept only as a count for today, never written to a spreadsheet. Older
+ * tools send no ID, so only the daily total applies to them.
+ */
+function sendLimit_(device) {
+  const s = settings_();
+  const day = dayCounts_();
+  const id = typeof device === 'string' && /^[\w-]{8,64}$/.test(device) ? device : '';
+  if ((day.sends || 0) >= s.sendsPerDay) return 'sendsPerDay';
+  if (id && (day.devices[id] || 0) >= s.sendsPerDevice) return 'sendsPerDevice';
+  day.sends = (day.sends || 0) + 1;
+  if (id) day.devices[id] = (day.devices[id] || 0) + 1;
+  saveDayCounts_(day);
+  return '';
 }
 
 function newCode_(length) {

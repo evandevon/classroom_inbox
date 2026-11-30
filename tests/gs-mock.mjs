@@ -149,10 +149,12 @@ class FakeRange {
   setValue(v) { this.each((i, j, r, c) => this.sheet.put(r, c, v)); return this; }
   setRichTextValue(rt) { this.each((i, j, r, c) => this.sheet.put(r, c, rt.text, rt.link)); return this; }
   setFontWeight() { return this; }
+  setDataValidation(rule) { this.each((i, j, r, c) => { this.sheet.rules[`${r},${c}`] = rule; }); return this; }
+  insertCheckboxes() { this.each((i, j, r, c) => { this.sheet.rules[`${r},${c}`] = 'checkbox'; }); return this; }
 }
 
 export class FakeSheet {
-  constructor(ss, name, id) { this.ss = ss; this.name = name; this.id = id; this.cells = []; this.frozen = 0; }
+  constructor(ss, name, id) { this.ss = ss; this.name = name; this.id = id; this.cells = []; this.frozen = 0; this.rules = {}; }
   get(r, c) { return (this.cells[r - 1] && this.cells[r - 1][c - 1]) || { v: '', link: null }; }
   put(r, c, v, link = null) {
     if (typeof v === 'string' && /^[=+\-@]/.test(v)) this.ss.formulaWrites.push(v);
@@ -167,7 +169,7 @@ export class FakeSheet {
   }
   getLastColumn() { return Math.max(0, ...this.cells.map(r => (r ? r.length : 0))); }
   getRange(r, c, nr = 1, nc = 1) { return new FakeRange(this, r, c, nr, nc); }
-  clear() { this.cells = []; return this; }
+  clear() { this.cells = []; this.rules = {}; return this; }
   setFrozenRows(n) { this.frozen = n; }
   /** Test helper: fill rows as a v4 script would have left them. Cells may be {v, link}. */
   fill(rows) { rows.forEach((row, i) => row.forEach((x, j) => { (this.cells[i] ||= [])[j] = x && typeof x === 'object' && 'v' in x ? x : { v: x, link: null }; })); }
@@ -176,7 +178,10 @@ export class FakeSheet {
 }
 
 export class FakeSpreadsheet {
-  constructor() { this.sheets = []; this.nextId = 100; this.formulaWrites = []; }
+  constructor(id = 'SHEET1') { this.sheets = []; this.nextId = 100; this.formulaWrites = []; this.id = id; }
+  getId() { return this.id; }
+  setActiveSheet(sheet) { this.active = sheet; return sheet; }
+  moveActiveSheet(pos) { this.sheets.splice(this.sheets.indexOf(this.active), 1); this.sheets.splice(pos - 1, 0, this.active); }
   addSheet(name) { const s = new FakeSheet(this, name, this.nextId++); this.sheets.push(s); return s; }
   getSheetByName(n) { return this.sheets.find(s => s.name === n) || null; }
   getSheets() { return this.sheets.slice(); }
@@ -189,19 +194,21 @@ export class FakeSpreadsheet {
 
 // ── Load the script ────────────────────────────────────
 
-export function load({ google = new FakeGoogle(), ss = new FakeSpreadsheet(), props = {} } = {}) {
-  const store = new Map(Object.entries(props));
+export function load({ google = new FakeGoogle(), ss = new FakeSpreadsheet(), props = {}, store: given, ui = null, webUrl = 'https://script.google.com/macros/s/TEST/exec' } = {}) {
+  const store = given || new Map(Object.entries(props));
+  const alerts = [];
   const cache = new Map();
   const logs = [];
   const sandbox = {
     console,
     UrlFetchApp: { fetch: (url, o) => google.fetch(url, o) },
-    ScriptApp: { getOAuthToken: () => 'token' },
+    ScriptApp: { getOAuthToken: () => 'token', getService: () => ({ getUrl: () => webUrl }) },
     PropertiesService: {
       getScriptProperties: () => ({
         getProperty: k => (store.has(k) ? store.get(k) : null),
         setProperty: (k, v) => { store.set(k, String(v)); },
         deleteProperty: k => { store.delete(k); },
+        deleteAllProperties: () => { store.clear(); },
       }),
     },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) },
@@ -214,6 +221,15 @@ export function load({ google = new FakeGoogle(), ss = new FakeSpreadsheet(), pr
     },
     SpreadsheetApp: {
       getActiveSpreadsheet: () => ss,
+      getUi: () => {
+        if (!ui) throw new Error('Cannot call SpreadsheetApp.getUi() from this context.');
+        return {
+          ButtonSet: { OK: 'OK', YES_NO: 'YES_NO' }, Button: { YES: 'YES', NO: 'NO' },
+          alert: (title, msg) => { alerts.push(msg === undefined ? title : msg); return ui.answer || 'YES'; },
+          createMenu: name => { const m = { name, items: [] }; ui.menu = m; return { addItem(l, f) { m.items.push([l, f]); return this; }, addSeparator() { return this; }, addToUi() {} }; },
+        };
+      },
+      newDataValidation: () => ({ requireValueInList(list) { this.list = list; return this; }, build() { return { list: this.list }; } }),
       newRichTextValue: () => {
         const b = { text: '', link: null };
         return { setText(t) { b.text = t; return this; }, setLinkUrl(l) { b.link = l; return this; }, build: () => new RichText(b.text, b.link) };
@@ -244,7 +260,7 @@ export function load({ google = new FakeGoogle(), ss = new FakeSpreadsheet(), pr
   vm.runInContext(readFileSync(GS, 'utf8'), ctx, { filename: 'Classroom-Inbox.gs' });
   const run = src => vm.runInContext(src, ctx);
   return {
-    google, ss, store, cache, logs, run,
+    google, ss, store, cache, logs, run, alerts,
     setup: () => run('setup()'),
     get: () => JSON.parse(run('doGet()').getContent()),
     post: body => JSON.parse(ctx.doPost({ postData: { contents: typeof body === 'string' ? body : JSON.stringify(body) } }).getContent()),

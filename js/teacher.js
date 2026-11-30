@@ -1,10 +1,11 @@
-// Teacher page: the set-up guide, connecting to the inbox, class QR codes,
-// and the list of tools the inbox accepts.
+// Teacher page: the set-up guide, connecting to and running the inbox
+// (pause, limits, class codes), making class QR codes, and the tool list.
 
 import qrcode from '../lib/qrcode.js';
 import { isInboxUrl, joinLink } from './links.js';
-import { inboxInfo, newJoinCode, LATEST_VERSION } from './inbox.js';
+import { inboxInfo, newJoinCode, adminCall, LATEST_VERSION } from './inbox.js';
 import { toolList } from './tools.js';
+import { TEMPLATE_COPY_URL } from './config.js';
 
 const $ = sel => document.querySelector(sel);
 const JOIN_PAGE = new URL('join/', location.href).href;
@@ -85,23 +86,34 @@ $('#copy-json').addEventListener('click', () => {
   copyText(files.json, 'Copied. Paste it into appsscript.json.', $('#json-text'));
 });
 
-// Deploy tabs: click, or arrow keys between them.
-const tabs = [$('#tab-first'), $('#tab-update')];
-function selectTab(tab, focus) {
-  tabs.forEach(t => {
-    const on = t === tab;
-    t.setAttribute('aria-selected', String(on));
-    t.tabIndex = on ? 0 : -1;
-    $('#' + t.getAttribute('aria-controls')).hidden = !on;
+// Tab pairs (set-up method, deploying): click, or arrow keys between them.
+function tabPair(tabs) {
+  const select = (tab, focus) => {
+    tabs.forEach(t => {
+      const on = t === tab;
+      t.setAttribute('aria-selected', String(on));
+      t.tabIndex = on ? 0 : -1;
+      $('#' + t.getAttribute('aria-controls')).hidden = !on;
+    });
+    if (focus) tab.focus();
+  };
+  tabs.forEach((t, i) => {
+    t.addEventListener('click', () => select(t));
+    t.addEventListener('keydown', e => {
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); select(tabs[(i + 1) % 2], true); }
+    });
   });
-  if (focus) tab.focus();
+  return select;
 }
-tabs.forEach((t, i) => {
-  t.addEventListener('click', () => selectTab(t));
-  t.addEventListener('keydown', e => {
-    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); selectTab(tabs[(i + 1) % 2], true); }
-  });
-});
+tabPair([$('#tab-first'), $('#tab-update')]);
+const selectSetupTab = tabPair([$('#tab-template'), $('#tab-hand')]);
+if (TEMPLATE_COPY_URL) {
+  $('#template-link').href = TEMPLATE_COPY_URL;
+} else {
+  $('#template-ready').hidden = true;
+  $('#template-missing').hidden = false;
+  selectSetupTab($('#tab-hand'));
+}
 
 // ── Step 2: connect ───────────────────────────────────
 
@@ -114,12 +126,19 @@ $('#show-secret').addEventListener('click', e => {
   e.currentTarget.setAttribute('aria-pressed', String(show));
 });
 
-// Remember the class name and address (never the secret code). The old
-// PagePal teacher page saved the same two things, so start from those.
+// Remember the class name and address (never the teacher key). The old
+// PagePal teacher page saved the same two things, so start from those. A
+// link from the sheet's Settings tab (…/?inbox=ADDRESS) fills in the address.
 try {
   const saved = JSON.parse(localStorage.getItem(SAVED_KEY) || localStorage.getItem('pagepal.teacherPage') || 'null');
   if (saved) { nameIn.value = saved.name || ''; urlIn.value = saved.url || ''; }
 } catch { /* ignore */ }
+{
+  const params = new URLSearchParams(location.search);
+  const fromSheet = params.get('inbox');
+  if (fromSheet && isInboxUrl(fromSheet)) urlIn.value = fromSheet;
+  if (params.has('inbox')) history.replaceState(null, '', location.pathname + location.hash);
+}
 
 function remember(name, url) {
   try { localStorage.setItem(SAVED_KEY, JSON.stringify({ name, url })); } catch { /* ignore */ }
@@ -130,7 +149,7 @@ const CHECKLIST = `<ul>
   <li>in <span class="path">Deploy › Manage deployments</span>, <strong>Execute as</strong> is Me and <strong>Who has access</strong> is Anyone;</li>
   <li>opening the address in a new tab shows <code>{"ok":true</code>.</li></ul>`;
 
-const UPDATE_HOW = 'Update it: do step 1 again with the same sheet, choosing <strong>Updating</strong> at the end.';
+const UPDATE_HOW = 'Update it: in step 1 choose <strong>By hand, or updating</strong>, follow it with the same sheet, then <strong>Deploy it › Updating</strong>.';
 
 let checked = null; // {url, version, tools} after a successful check
 
@@ -139,14 +158,14 @@ function readFields(el, needAll) {
   const name = nameIn.value.trim();
   const url = urlIn.value.trim();
   const secret = secretIn.value.trim();
-  if (needAll && !name) { setStatus(el, 'error', 'Type the class name (step 2), as students know it.'); nameIn.focus(); return null; }
+  if (needAll && !name) { setStatus(el, 'error', 'Type the class name, as students know it.'); nameIn.focus(); return null; }
   if (!isInboxUrl(url)) {
     setStatus(el, 'error', 'The Web app URL (step 2) should start with <code>https://script.google.com/</code> and end in <code>/exec</code>. Copy it from <span class="path">Deploy › Manage deployments</span>.');
     urlIn.focus();
     return null;
   }
   if (needAll && !secret) {
-    setStatus(el, 'error', 'Paste the secret code (step 2) from the Apps Script Execution log. Run <code>showStatus</code> to see it again.');
+    setStatus(el, 'error', 'Paste your teacher key (step 2). Your sheet’s <span class="path">Classroom Inbox › Show status and teacher key</span> shows it.');
     secretIn.focus();
     return null;
   }
@@ -168,18 +187,36 @@ async function check(el) {
     return null;
   }
   checked = { url: f.url, ...info };
-  if (nameIn.value.trim()) remember(nameIn.value.trim(), f.url); else remember('', f.url);
+  remember(nameIn.value.trim(), f.url);
   renderTools(info.tools);
   const names = toolList(info.tools).filter(t => t.accepted).map(t => escapeHtml(t.name));
   const accepts = `It accepts work from ${names.join(' and ')}.`;
+  if (info.version >= 7) {
+    if (!f.secret) {
+      hideManage();
+      setStatus(el, 'warn', `<p>Found your Classroom Inbox (version ${info.version}). ${accepts}</p><p>Paste your teacher key to manage it and make class QR codes.</p>`);
+      return checked;
+    }
+    const st = await adminCall(f.url, f.secret, 'status');
+    if (!st.ok) {
+      hideManage();
+      setStatus(el, 'error', st.error === 'wrong-code'
+        ? '<p>Your inbox answered, but that isn’t its teacher key. In your sheet, <span class="path">Classroom Inbox › Show status and teacher key</span> shows it.</p><p>(The old secret code from version 6 or earlier is now only for iPads, so it won’t work here.)</p>'
+        : st.error === 'busy' ? 'Your inbox is busy. Wait a minute and try again.' : 'Couldn’t reach your inbox. Check:' + CHECKLIST);
+      return null;
+    }
+    managing = { url: f.url, key: f.secret };
+    renderManage(st);
+    setStatus(el, 'ok', `<p>Connected: Classroom Inbox, version ${info.version}. ${accepts}</p>` +
+      (info.version < LATEST_VERSION ? `<p>A newer version (${LATEST_VERSION}) is available. ${UPDATE_HOW}</p>` : ''));
+    return checked;
+  }
+  hideManage();
   const pausedNote = info.paused
     ? '<p><strong>Your inbox is paused</strong>, so nothing is being received. Run <code>resumeInbox</code> in Apps Script to turn it back on.</p>' : '';
-  if (info.version >= LATEST_VERSION) {
-    setStatus(el, info.paused ? 'warn' : 'ok', `<p>Connected: Classroom Inbox, version ${info.version}. ${accepts}</p>` + pausedNote +
-      '<p>The secret code is checked when you make the QR code.</p>');
-  } else if (info.version >= 5) {
-    setStatus(el, 'warn', `<p>Connected: Classroom Inbox, version ${info.version}. ${accepts}</p>` +
-      `<p>It works. Version ${LATEST_VERSION} adds QR codes that never expire, and switches to pause the inbox or cancel class codes. ${UPDATE_HOW}</p>`);
+  if (info.version >= 5) {
+    setStatus(el, 'warn', `<p>Connected: Classroom Inbox, version ${info.version}. ${accepts}</p>` + pausedNote +
+      `<p>It works, using your secret code. Version ${LATEST_VERSION} adds a separate teacher key, pausing and limits from this page, and class codes limited to a number of iPads. ${UPDATE_HOW}</p>`);
   } else if (info.version >= 4) {
     setStatus(el, 'warn', `<p>Connected, but your script is version ${info.version}. ${accepts}</p>` +
       `<p>It still works. Version ${LATEST_VERSION} puts every tool’s work in one Classroom Inbox folder, with a spreadsheet each. ${UPDATE_HOW}</p>`);
@@ -192,7 +229,142 @@ async function check(el) {
 }
 
 $('#check').addEventListener('click', () => check($('#check-status')));
-urlIn.addEventListener('change', () => { checked = null; });
+urlIn.addEventListener('change', () => { checked = null; hideManage(); });
+secretIn.addEventListener('change', () => { if (managing && managing.key !== secretIn.value.trim()) hideManage(); });
+
+// ── Step 2: managing the inbox (version 7) ────────────
+
+let managing = null;   // {url, key} while the panel is showing
+let shownLimits = null; // the limits as last read, to spot a change made in the sheet
+const LIMIT_KEYS = ['sendsPerDay', 'sendsPerDevice', 'joinsPerDay'];
+const LIMIT_NAMES = { sendsPerDay: 'sends per day', sendsPerDevice: 'sends per iPad per day', joinsPerDay: 'joins per day' };
+
+function hideManage() {
+  managing = null;
+  $('#manage').hidden = true;
+}
+
+function fmtDate(ms) {
+  return new Date(ms).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+/** Show the inbox's state. keepLimits: don't overwrite numbers the teacher is typing. */
+function renderManage(st, keepLimits) {
+  $('#manage').hidden = false;
+  $('#m-state').textContent = st.paused
+    ? 'Inbox: Paused. Nothing is received or joined.'
+    : 'Inbox: On. Receiving work.';
+  $('#m-state').className = 'm-state ' + (st.paused ? 'is-paused' : 'is-on');
+  $('#m-pause').textContent = st.paused ? 'Resume inbox' : 'Pause inbox';
+  $('#m-pause').classList.toggle('primary', !!st.paused);
+  $('#m-today').textContent = `Today: ${st.today.sends} send${st.today.sends === 1 ? '' : 's'} and ${st.today.joins} join${st.today.joins === 1 ? '' : 's'}.` +
+    (st.problems && st.problems.length ? ' Settings tab: ' + st.problems.join(' ') : '');
+  const typing = keepLimits && shownLimits && LIMIT_KEYS.some(k => String($('#lim-' + k).value) !== String(shownLimits[k]));
+  if (!typing) LIMIT_KEYS.forEach(k => { $('#lim-' + k).value = st.limits[k]; });
+  shownLimits = { ...st.limits };
+  const list = $('#m-codes');
+  list.innerHTML = '';
+  if (!st.codes.length) {
+    list.innerHTML = '<li class="code-none">None. New iPads can’t join until you make a class QR code (step 3).</li>';
+  }
+  st.codes.forEach(c => {
+    const li = document.createElement('li');
+    const name = document.createElement('span');
+    name.className = 'code-name';
+    name.textContent = c.label || '(no class name)';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn';
+    btn.textContent = 'Cancel';
+    btn.setAttribute('aria-label', `Cancel the class code for ${c.label} (${c.id})`);
+    btn.addEventListener('click', () => manageOp('cancelCode', { id: c.id },
+      `Cancel the class code for ${c.label}?\n\nNo more iPads can join with it. iPads that already joined keep sending.`, `Cancelled the code for ${c.label}.`));
+    const meta = document.createElement('span');
+    meta.className = 'code-meta';
+    meta.textContent = [
+      `Code ${c.id}`,
+      c.expires ? `joins until ${fmtDate(c.expires)}` : 'never expires',
+      c.ipads ? `${c.used} of ${c.ipads} iPads joined` : `${c.used} iPad${c.used === 1 ? '' : 's'} joined`,
+    ].join(' · ');
+    li.append(name, btn, meta);
+    list.append(li);
+  });
+  $('#m-cancel-all').disabled = !st.codes.length;
+}
+
+/** Run an inbox action, then show the result. */
+async function manageOp(op, extra, ask, done) {
+  if (!managing) return;
+  if (ask && !confirm(ask)) return;
+  const el = $('#manage-status');
+  setStatus(el, 'ok', 'Working…');
+  const st = await adminCall(managing.url, managing.key, op, extra);
+  if (!st.ok) {
+    setStatus(el, 'error', st.error === 'wrong-code' ? 'The teacher key no longer matches. Connect again (step 2).'
+      : st.error === 'busy' ? 'Your inbox is busy. Wait a minute and try again.' : 'Couldn’t reach your inbox. Try again.');
+    return;
+  }
+  renderManage(st, true);
+  setStatus(el, 'ok', done);
+}
+
+$('#m-pause').addEventListener('click', () => {
+  const pausing = $('#m-pause').textContent.startsWith('Pause');
+  manageOp('setPaused', { paused: pausing },
+    pausing ? 'Pause your inbox?\n\nStudents are told it’s turned off, and nothing is saved until you resume it.' : null,
+    pausing ? 'Paused. Resume it here or in your sheet’s Settings tab.' : 'Your inbox is on again.');
+});
+$('#m-cancel-all').addEventListener('click', () => manageOp('cancelAllCodes', {},
+  'Cancel every class code?\n\nNo new iPads can join until you make a new one. iPads that already joined keep sending.', 'All class codes are cancelled.'));
+$('#m-reset').addEventListener('click', () => manageOp('resetSendingKey', {},
+  'Disconnect every iPad?\n\nEvery class code is cancelled and iPads can’t send until they join again with a new class QR code. Work already received is kept. Your teacher key stays the same.',
+  'Every iPad is disconnected. Make a new class QR code (step 3) for students to join again.'));
+
+$('#m-save-limits').addEventListener('click', async () => {
+  if (!managing) return;
+  const el = $('#limits-status');
+  const limits = {};
+  for (const k of LIMIT_KEYS) {
+    const n = Number($('#lim-' + k).value);
+    const max = Number($('#lim-' + k).max);
+    if ($('#lim-' + k).value === '' || !Number.isInteger(n) || n < 0 || n > max) {
+      setStatus(el, 'error', `Use a whole number from 0 to ${max} for ${LIMIT_NAMES[k]}.`);
+      $('#lim-' + k).focus();
+      return;
+    }
+    limits[k] = n;
+  }
+  await saveLimits(limits, false);
+});
+
+async function saveLimits(limits, force) {
+  const el = $('#limits-status');
+  setStatus(el, 'ok', 'Saving…');
+  const st = await adminCall(managing.url, managing.key, 'setLimits', { limits, expect: shownLimits, force });
+  if (!st.ok && st.error === 'changed') {
+    const now = LIMIT_KEYS.map(k => `${LIMIT_NAMES[k]} ${st.limits[k]}`).join(', ');
+    setStatus(el, 'warn', `<p>These were changed in your sheet since this page read them: ${escapeHtml(now)}.</p>` +
+      '<div class="buttons"><button id="lim-mine" class="btn primary" type="button">Save mine anyway</button>' +
+      '<button id="lim-sheet" class="btn" type="button">Use the sheet’s</button></div>');
+    $('#lim-mine').addEventListener('click', () => saveLimits(limits, true));
+    $('#lim-sheet').addEventListener('click', () => {
+      LIMIT_KEYS.forEach(k => { $('#lim-' + k).value = st.limits[k]; });
+      shownLimits = { ...st.limits };
+      setStatus(el, 'ok', 'Showing the sheet’s limits. Nothing was changed.');
+    });
+    return;
+  }
+  if (!st.ok) { setStatus(el, 'error', 'Couldn’t save. Connect again (step 2) and try again.'); return; }
+  renderManage(st);
+  setStatus(el, 'ok', 'Saved. They also show in your sheet’s Settings tab, and take effect within about a minute.');
+}
+
+// Back on this tab (say, after changing the Settings tab in your sheet): read the inbox again.
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState !== 'visible' || !managing) return;
+  const st = await adminCall(managing.url, managing.key, 'status');
+  if (st.ok && managing) renderManage(st, true);
+});
 
 // ── Step 3: class QR code ─────────────────────────────
 
@@ -253,14 +425,20 @@ $('#make').addEventListener('click', async e => {
       return;
     }
     const days = forever ? 'forever' : Number($('#in-days').value) || 7;
-    const result = await newJoinCode(f.url, f.secret, days, f.name);
+    const ipads = ipadLimit();
+    if (ipads === null) { setStatus(el, 'error', 'Use a whole number of iPads from 1 to 500.'); $('#in-ipads-n').focus(); return; }
+    if (ipads && info.version < 7) {
+      setStatus(el, 'error', `Your inbox script is version ${info.version}, which can’t limit a code to a number of iPads. Choose “No limit”, or update the script (see step 1).`);
+      return;
+    }
+    const result = await newJoinCode(f.url, f.secret, days, f.name, ipads);
     if (!result.ok || !result.join) {
       setStatus(el, 'error', result.error === 'paused'
-        ? 'Your inbox is paused. Run <code>resumeInbox</code> in Apps Script, then try again.'
+        ? 'Your inbox is paused. Resume it (step 2), then try again.'
         : result.error === 'too-many-codes'
-          ? 'You already have 20 QR codes that never expire. Run <code>cancelClassCodes</code> in Apps Script to clear them, then make a new one.'
+          ? 'You already have 20 QR codes that never expire. Cancel some (step 2), then make a new one.'
           : result.error === 'wrong-code'
-        ? 'Your inbox answered, but the secret code doesn’t match. Copy it again from the Execution log (run <code>showStatus</code> to see it).'
+        ? 'Your inbox answered, but that isn’t its teacher key. In your sheet, <span class="path">Classroom Inbox › Show status and teacher key</span> shows it.'
         : result.error === 'busy' ? 'Your inbox is busy. Wait a minute and try again.'
           : 'Couldn’t make the QR code. Check:' + CHECKLIST);
       return;
@@ -270,20 +448,36 @@ $('#make').addEventListener('click', async e => {
     const until = result.expires
       ? 'Connects new iPads until ' + new Date(result.expires).toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
       : 'Connects new iPads until you cancel it';
-    current = { qr: makeQr(url), url, label: f.name, expiry: until };
+    const who = result.ipads ? ` · up to ${result.ipads} iPad${result.ipads === 1 ? '' : 's'}` : '';
+    current = { qr: makeQr(url), url, label: f.name, expiry: until + who };
     $('#qr').innerHTML = qrSvg(current.qr, 'Class QR code for ' + f.name);
     $('#qr-label').textContent = f.name;
     $('#qr-expiry').textContent = current.expiry;
     $('#qr-link').textContent = url;
     setStatus(el, result.expires ? 'ok' : 'warn', result.expires
       ? 'Done. Print it, or show it on the board while students scan it.'
-      : 'Done. This QR code never expires, so anyone with it (or a photo of it) can join your inbox until you cancel it: run <code>cancelClassCodes</code> in Apps Script. Keep it somewhere students only see in class.');
+      : 'Done. This QR code never expires, so anyone with it (or a photo of it) can join your inbox until you cancel it (step 2). Keep it somewhere students only see in class.');
+    if (managing) { const st = await adminCall(managing.url, managing.key, 'status'); if (st.ok) renderManage(st, true); }
     $('#qr-result').hidden = false;
     requestAnimationFrame(() => $('#qr-result').scrollIntoView({ behavior: 'smooth', block: 'start' }));
   } finally {
     btn.disabled = false;
   }
 });
+
+// How many iPads: a list, or "Another number…".
+$('#in-ipads').addEventListener('change', () => {
+  const other = $('#in-ipads').value === 'other';
+  $('#in-ipads-n').hidden = !other;
+  if (other) $('#in-ipads-n').focus();
+});
+/** 0 = no limit; null = not a sensible number. */
+function ipadLimit() {
+  const v = $('#in-ipads').value;
+  if (v !== 'other') return Number(v) || 0;
+  const n = Number($('#in-ipads-n').value);
+  return Number.isInteger(n) && n >= 1 && n <= 500 ? n : null;
+}
 
 $('#qr-copy').addEventListener('click', () => copyText(current.url, 'Class link copied.', $('#qr-link')));
 $('#qr-png').addEventListener('click', async () => {
