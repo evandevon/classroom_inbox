@@ -236,6 +236,7 @@ test('the web app address is remembered in Settings; a test (/dev) address is ne
   assert.equal(decode(makeCode(env, 'All classes').link).u, 'https://script.google.com/macros/s/SCHOOL/exec');
   tab.put(urlRow, 2, 'https://script.google.com/a/education.nsw.gov.au/macros/s/OTHER/exec');
   assert.equal(decode(makeCode(env, 'All classes').link).u, 'https://script.google.com/macros/s/OTHER/exec');
+  assert.equal(tab.get(urlRow, 2).v, 'https://script.google.com/macros/s/OTHER/exec', 'the sheet shows the address codes use');
   const school = load({ webUrl: 'https://script.google.com/a/macros/education.nsw.gov.au/s/LIVE/exec' });
   school.setup();
   assert.equal(settingsTab(school).get(urlRow, 2).v, 'https://script.google.com/macros/s/LIVE/exec');

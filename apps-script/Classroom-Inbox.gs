@@ -1,5 +1,5 @@
 /**
- * Classroom Inbox (version 8)
+ * Classroom Inbox (version 8, update 3)
  * Receives work that students send from PagePal, Word Helper and other
  * Classroom Inbox tools, into your own Google Drive:
  *
@@ -48,6 +48,7 @@
  */
 
 const VERSION = 8;
+const UPDATE = 3; // small fixes within a version; shown by Show status
 const TOP_FOLDER_NAME = 'Classroom Inbox';
 const OLD_TAB_NAME = 'Submissions';              // PagePal's tab in this sheet, versions 1–4
 const OLD_TAB_RENAME = 'PagePal (before v5)';
@@ -386,7 +387,7 @@ function showStatus() {
   const list = withLock_(syncClasses_);
   const joins = withLock_(syncCodes_);
   const groups = groupsOf_(list).filter(function (g) { return g.gk; }).map(function (g) { return g.name; });
-  say_('Classroom Inbox (version ' + VERSION + ')\n\n' +
+  say_('Classroom Inbox (version ' + VERSION + ', update ' + UPDATE + ')\n\n' +
     'Inbox: ' + (settings_(true).paused ? 'PAUSED (nothing is being received)' : 'On') + '\n' +
     'Web app address: ' + (inboxUrl_() || 'not deployed yet (see the Start here tab)') + '\n' +
     'Classes: ' + list.length + (groups.length ? ' (groups: ' + groups.join(', ') + ')' : '') + '\n' +
@@ -501,12 +502,11 @@ function plainUrl_(url) {
 function inboxUrl_() {
   const live = plainUrl_(webAppUrl_());
   const sheet = settingsTab_(false);
-  const saved = sheet ? plainUrl_(String(sheet.getRange(SETTINGS_URL_ROW, 2).getValue() || '').trim()) : '';
-  if (EXEC_URL.test(live)) {
-    if (sheet && saved !== live) sheet.getRange(SETTINGS_URL_ROW, 2).setValue(live);
-    return live;
-  }
-  return EXEC_URL.test(saved) ? saved : '';
+  const typed = sheet ? String(sheet.getRange(SETTINGS_URL_ROW, 2).getValue() || '').trim() : '';
+  const saved = plainUrl_(typed);
+  const best = EXEC_URL.test(live) ? live : EXEC_URL.test(saved) ? saved : '';
+  if (sheet && best && typed !== best) sheet.getRange(SETTINGS_URL_ROW, 2).setValue(best); // show the address codes really use
+  return best;
 }
 
 // ── The web app ────────────────────────────────────────

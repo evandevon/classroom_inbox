@@ -7,7 +7,7 @@ test('the script and manifest are on the page, ready to copy', async ({ page, co
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/');
   await page.getByText('Show the script').click();
-  await expect(page.locator('#gs-text')).toContainText('Classroom Inbox (version 8)');
+  await expect(page.locator('#gs-text')).toContainText('Classroom Inbox (version 8, update');
   await page.getByRole('button', { name: 'Copy the script' }).click();
   await expect(page.locator('#toast')).toContainText('Script copied');
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("app: 'PagePal Inbox'");
