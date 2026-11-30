@@ -481,13 +481,16 @@ const EXEC_URL = /^https:\/\/script\.google\.com\/[\w\/.-]+\/exec$/;
 
 /**
  * For a school (Google Workspace) account, Google gives the address as
- * …/a/macros/<school domain>/s/<id>/exec, which only lets people signed in to
+ * …/a/macros/<school domain>/s/<id>/exec (or …/a/<school domain>/macros/s/<id>/exec),
+ * which only lets people signed in to
  * that school through: an iPad gets a sign-in page instead of the inbox. The
  * same deployment at …/macros/s/<id>/exec lets anyone through, as the
  * deployment's "Who has access: Anyone" intends.
  */
 function plainUrl_(url) {
-  return String(url || '').replace(/^https:\/\/script\.google\.com\/a\/macros\/[^\/]+\/s\//, 'https://script.google.com/macros/s/');
+  return String(url || '')
+    .replace(/^https:\/\/script\.google\.com\/a\/macros\/[^\/]+\/s\//, 'https://script.google.com/macros/s/')
+    .replace(/^https:\/\/script\.google\.com\/a\/[^\/]+\/macros\/s\//, 'https://script.google.com/macros/s/');
 }
 
 /**
