@@ -191,6 +191,13 @@ class FakeRange {
   setValue(v) { this.each((i, j, r, c) => this.sheet.put(r, c, v)); return this; }
   setRichTextValue(rt) { this.each((i, j, r, c) => this.sheet.put(r, c, rt.text, rt.link)); return this; }
   setFontWeight() { return this; }
+  setFontSize() { return this; }
+  setBackground() { return this; }
+  setWrap() { return this; }
+  getSheet() { return this.sheet; }
+  getRow() { return this.r; }
+  getColumn() { return this.c; }
+  clearContent() { this.each((i, j, r, c) => { const cell = this.sheet.get(r, c); if (cell.v !== '' || cell.link) this.sheet.put(r, c, ''); }); return this; }
   setDataValidation(rule) { this.each((i, j, r, c) => { this.sheet.rules[`${r},${c}`] = rule; }); return this; }
   insertCheckboxes() { this.each((i, j, r, c) => { this.sheet.rules[`${r},${c}`] = 'checkbox'; }); return this; }
 }
@@ -213,6 +220,9 @@ export class FakeSheet {
   getRange(r, c, nr = 1, nc = 1) { return new FakeRange(this, r, c, nr, nc); }
   clear() { this.cells = []; this.rules = {}; return this; }
   setFrozenRows(n) { this.frozen = n; }
+  setColumnWidth() { return this; }
+  /** Test helper: the row number (1-based) whose column-1 text is `text`. */
+  rowOf(text, col = 1) { for (let r = 1; r <= this.cells.length; r++) if (String(this.get(r, col).v) === text) return r; return 0; }
   /** Test helper: fill rows as a v4 script would have left them. Cells may be {v, link}. */
   fill(rows) { rows.forEach((row, i) => row.forEach((x, j) => { (this.cells[i] ||= [])[j] = x && typeof x === 'object' && 'v' in x ? x : { v: x, link: null }; })); }
   /** Test helper: what a teacher sees. */
@@ -271,7 +281,12 @@ export function load({ google = new FakeGoogle(), ss = new FakeSpreadsheet(), pr
           createMenu: name => { const m = { name, items: [] }; ui.menu = m; return { addItem(l, f) { m.items.push([l, f]); return this; }, addSeparator() { return this; }, addToUi() {} }; },
         };
       },
-      newDataValidation: () => ({ requireValueInList(list) { this.list = list; return this; }, build() { return { list: this.list }; } }),
+      newDataValidation: () => ({
+        requireValueInList(list) { this.list = list; return this; },
+        setAllowInvalid(b) { this.allowInvalid = b; return this; },
+        setHelpText(t) { this.help = t; return this; },
+        build() { return { list: this.list, allowInvalid: this.allowInvalid }; },
+      }),
       newRichTextValue: () => {
         const b = { text: '', link: null };
         return { setText(t) { b.text = t; return this; }, setLinkUrl(l) { b.link = l; return this; }, build: () => new RichText(b.text, b.link) };
@@ -279,6 +294,8 @@ export function load({ google = new FakeGoogle(), ss = new FakeSpreadsheet(), pr
     },
     Utilities: {
       getUuid: () => randomUUID(),
+      Charset: { UTF_8: 'UTF-8' },
+      base64EncodeWebSafe: s => Buffer.from(String(s), 'utf8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_'),
       base64Decode: s => [...Buffer.from(s, 'base64')].map(b => (b > 127 ? b - 256 : b)),
       newBlob: (data, type, name) => {
         const bytes = typeof data === 'string' ? [...Buffer.from(data, 'utf8')].map(b => (b > 127 ? b - 256 : b)) : data.slice();
@@ -307,6 +324,10 @@ export function load({ google = new FakeGoogle(), ss = new FakeSpreadsheet(), pr
     get: () => JSON.parse(run('doGet()').getContent()),
     post: body => JSON.parse(ctx.doPost({ postData: { contents: typeof body === 'string' ? body : JSON.stringify(body) } }).getContent()),
     lastLog: () => logs[logs.length - 1] || '',
+    /** A tab by the name the script gives it. */
+    tab: name => ss.getSheetByName(name),
+    /** Pretend the teacher typed into a tab, then run the sheet's onEdit. */
+    edit: (sheet, r, c, v) => { sheet.put(r, c, v); ctx.onEdit({ range: sheet.getRange(r, c), source: ss }); },
   };
 }
 

@@ -6,7 +6,7 @@
   <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Classroom Inbox for teachers</title>
-  <meta name="description" content="Set up one inbox for the work students send from PagePal and Word Helper, and make class QR codes.">
+  <meta name="description" content="Set up one inbox, in your own Google Drive, for the work students send from PagePal and Word Helper.">
   <meta name="theme-color" content="#185FA5">
   <link rel="icon" href="icons/inbox.svg" type="image/svg+xml">
   <link rel="stylesheet" href="css/site.css">
@@ -24,7 +24,7 @@
   </header>
 
   <main id="main">
-    <p class="intro">Students send work from PagePal and Word Helper straight to your Google Drive: one spreadsheet and one folder for each tool, all in a <strong>Classroom Inbox</strong> folder. Set it up once (step 1), connect this page (step 2), then make a class QR code for each class (step 3).</p>
+    <p class="intro">Students send work from PagePal and Word Helper straight to your Google Drive. Your <strong>Classroom Inbox</strong> is a Google Sheet that you run everything from: your classes, the QR codes that let iPads join, pausing, and limits. Set it up once (step 1), then add your classes and make class QR codes in the sheet (step 2).</p>
 
     <!-- ── Step 1 ─────────────────────────────────────── -->
     <section class="card" aria-labelledby="h1-setup">
@@ -54,8 +54,7 @@
           <ol class="steps">
             <li><strong>Make your own copy.</strong> <a id="template-link" class="btn primary" href="#" target="_blank" rel="noopener">Make a copy of the Classroom Inbox sheet</a> Google asks to make a copy in your Drive: click <span class="path">Make a copy</span>. It comes with the script; nothing of anyone else’s comes with it.</li>
             <li><strong>Set it up.</strong> In your copy, open the <span class="path">Classroom Inbox</span> menu (next to Help; it can take a few seconds to appear) and choose <span class="path">Set up or update</span>. Allow access when Google asks.
-              <p class="hint">Google shows two warning screens first; <a href="#google-asks" class="open-details">here’s what they mean</a>. Then choose <span class="path">Set up or update</span> again.</p>
-              A message shows your <strong>teacher key</strong>. Keep it private; you need it in step 2.</li>
+              <p class="hint">Google shows two warning screens first; <a href="#google-asks" class="open-details">here’s what they mean</a>. Then choose <span class="path">Set up or update</span> again.</p></li>
             <li><strong>Deploy it</strong> (Google makes everyone do this step by hand): see “Deploy it” below.</li>
           </ol>
         </div>
@@ -96,7 +95,8 @@
           <li>
             <strong>Run setup.</strong> Click <span class="path">Save</span> (the disk icon). In the function list at the top choose <code>setup</code>, then click <span class="path">Run</span>. Allow access when Google asks.
             <p class="hint">Google shows two warning screens first; <a href="#google-asks" class="open-details">here’s what they mean</a>.</p>
-            The <span class="path">Execution log</span> then lists where each tool’s work goes and shows your <strong>teacher key</strong>. Keep it private; you need it in step 2. (Updating from version 6 or earlier? Your old secret code still lets joined iPads send, but it no longer runs the inbox: use the new teacher key.)
+            The <span class="path">Execution log</span> then lists where each tool’s work goes. Close Apps Script and reload the sheet: the <strong>Classroom Inbox</strong> menu appears next to Help, with new tabs.
+            <p class="note-box"><strong>Updating from version 7 or earlier?</strong> Version 8 runs everything from the sheet, so there’s no teacher key any more. Every iPad needs to join again with a new class QR code (step 2); old QR codes and links stop working. The classes from your old codes are copied into the Classes tab for you.</p>
           </li>
         </ol>
       </div>
@@ -107,7 +107,7 @@
         <button id="tab-update" role="tab" type="button" aria-selected="false" aria-controls="panel-update" tabindex="-1">Updating</button>
       </div>
       <div id="panel-first" class="tabpanel" role="tabpanel" aria-labelledby="tab-first" tabindex="0">
-        In the sheet, <span class="path">Extensions › Apps Script</span>, then <span class="path">Deploy › New deployment</span>. Click the cog next to <span class="path">Select type</span> and choose <span class="path">Web app</span>. Set <span class="path">Execute as: Me</span> and <span class="path">Who has access: Anyone</span>, then <span class="path">Deploy</span>. Copy the <strong>Web app URL</strong> (it ends in <code>/exec</code>).
+        In the sheet, <span class="path">Extensions › Apps Script</span>, then <span class="path">Deploy › New deployment</span>. Click the cog next to <span class="path">Select type</span> and choose <span class="path">Web app</span>. Set <span class="path">Execute as: Me</span> and <span class="path">Who has access: Anyone</span>, then <span class="path">Deploy</span>. The sheet’s <strong>Settings</strong> tab fills in the web app address by itself; if it stays blank, paste the <strong>Web app URL</strong> there (it ends in <code>/exec</code>).
       </div>
       <div id="panel-update" class="tabpanel" role="tabpanel" aria-labelledby="tab-update" tabindex="0" hidden>
         <span class="path">Deploy › Manage deployments</span>. Click the <strong>pencil</strong> (Edit), set <span class="path">Version</span> to <span class="path">New version</span>, then <span class="path">Deploy</span>.
@@ -116,137 +116,53 @@
     </section>
 
     <!-- ── Step 2 ─────────────────────────────────────── -->
-    <section class="card" aria-labelledby="h2-connect">
-      <h2 id="h2-connect"><span class="step-num" aria-hidden="true">2</span> Connect and manage your inbox</h2>
-      <p class="lead">This page remembers the web address on this computer, never the teacher key. On another computer, paste both again: your sheet’s <span class="path">Classroom Inbox › Show status and teacher key</span> shows them.</p>
-
-      <label for="in-url">Web app URL <span class="hint">From Deploy. Starts with https://script.google.com/ and ends in /exec.</span></label>
-      <input id="in-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec">
-
-      <label for="in-secret">Teacher key <span class="hint">From <span class="path">Classroom Inbox › Show status and teacher key</span> in your sheet. (Scripts before version 7: the secret code.)</span></label>
-      <div class="with-btn">
-        <input id="in-secret" type="password" autocomplete="off" spellcheck="false" placeholder="24 letters and numbers">
-        <button id="show-secret" class="btn" type="button" aria-pressed="false" aria-controls="in-secret">Show</button>
-      </div>
-
-      <div class="buttons">
-        <button id="check" class="btn primary" type="button">Connect</button>
-      </div>
-      <div id="check-status" class="status" role="status" aria-live="polite"></div>
-
-      <div id="manage" class="manage" hidden>
-        <h3 class="sub-h">Your inbox</h3>
-        <div class="manage-row">
-          <p id="m-state" class="m-state" role="status"></p>
-          <button id="m-pause" class="btn" type="button">Pause inbox</button>
-        </div>
-        <p id="m-today" class="hint"></p>
-
-        <h3 class="sub-h">Daily limits</h3>
-        <p class="hint">Your sheet’s <strong>Settings</strong> tab holds these too; a change in either place shows up in both. A change takes effect within about a minute.</p>
-        <div class="limits">
-          <label for="lim-sendsPerDay">Sends per day (whole inbox)</label>
-          <input id="lim-sendsPerDay" type="number" min="0" max="5000" step="1" inputmode="numeric">
-          <label for="lim-sendsPerDevice">Sends per iPad per day</label>
-          <input id="lim-sendsPerDevice" type="number" min="0" max="500" step="1" inputmode="numeric">
-          <label for="lim-joinsPerDay">Joins per day</label>
-          <input id="lim-joinsPerDay" type="number" min="0" max="2000" step="1" inputmode="numeric">
-        </div>
-        <div class="buttons">
-          <button id="m-save-limits" class="btn primary" type="button">Save limits</button>
-        </div>
-        <div id="limits-status" class="status" role="status" aria-live="polite"></div>
-
-        <h3 class="sub-h">Class codes that still work</h3>
-        <ul id="m-codes" class="code-list"></ul>
-        <div class="buttons">
-          <button id="m-cancel-all" class="btn" type="button">Cancel all class codes</button>
-          <button id="m-reset" class="btn danger" type="button">Disconnect every iPad</button>
-        </div>
-        <div id="manage-status" class="status" role="status" aria-live="polite"></div>
-      </div>
+    <section class="card" aria-labelledby="h2-classes">
+      <h2 id="h2-classes"><span class="step-num" aria-hidden="true">2</span> Add your classes and make class QR codes</h2>
+      <p class="lead">All of this happens in your Classroom Inbox sheet. Each tab has instructions at the top, and the <strong>Start here</strong> tab lists every step.</p>
+      <ol class="steps">
+        <li><strong>Classes tab:</strong> one row per class, named as students know it (e.g. <em>3/4B Mr Bonser</em>). Add a <strong>Group</strong> if you want some classes’ work kept in separate spreadsheets and folders, such as a year or a colleague’s classes.</li>
+        <li><strong>Class codes tab:</strong> type a row. <strong>Joins to</strong>: <em>All classes</em> (best for shared iPads), a group, or one class. <strong>Joins for</strong>: how long new iPads can join with it. <strong>iPad limit</strong>: how many can (blank for no limit).</li>
+        <li>Choose <span class="path">Classroom Inbox › Make class codes</span> (the menu next to Help). The row fills in with the code.</li>
+        <li>Click <strong>Show QR code</strong> in that row to print it or download a picture, or copy the <strong>Class link</strong> to share in Google Classroom.</li>
+        <li>Students open the iPad <strong>Camera</strong>, point it at the QR code, tap the link, then <strong>Yes, connect</strong>. When they send work, they choose their class.</li>
+      </ol>
+      <p class="hint">Joined iPads keep their class list up to date by themselves: add, rename or remove a class in the Classes tab, and the iPads follow within a minute.</p>
     </section>
 
-    <!-- ── Step 3 ─────────────────────────────────────── -->
-    <section class="card" aria-labelledby="h3-qr">
-      <h2 id="h3-qr"><span class="step-num" aria-hidden="true">3</span> Make a class QR code</h2>
-      <p class="lead">Students scan it once with the iPad camera (or paste its link). From then on, work they send from PagePal or Word Helper arrives in your inbox.</p>
-
-      <label for="in-name">Class name, as students know it <span class="hint">For example: Mr Evans 3/4B. Make one code for each class.</span></label>
-      <input id="in-name" type="text" autocomplete="off" placeholder="Mr Evans 3/4B" maxlength="80">
-
-      <label for="in-days">New iPads can join with it for <span class="hint">After that it stops working, so a photo of it can’t be used later. iPads that already joined keep sending.</span></label>
-      <select id="in-days">
-        <option value="1">1 day</option>
-        <option value="7" selected>1 week</option>
-        <option value="14">2 weeks</option>
-        <option value="28">4 weeks</option>
-        <option value="80">The whole term (80 days)</option>
-        <option value="forever">Forever (until you cancel it)</option>
-      </select>
-
-      <label for="in-ipads">How many iPads can join with it <span class="hint">Once that many have joined, it stops working. Use 1 for a code per iPad.</span></label>
-      <div class="with-btn">
-        <select id="in-ipads">
-          <option value="0" selected>No limit</option>
-          <option value="1">1 iPad</option>
-          <option value="5">5 iPads</option>
-          <option value="10">10 iPads</option>
-          <option value="20">20 iPads</option>
-          <option value="30">30 iPads</option>
-          <option value="other">Another number…</option>
-        </select>
-        <input id="in-ipads-n" type="number" min="1" max="500" step="1" inputmode="numeric" aria-label="Number of iPads" hidden>
-      </div>
-
+    <!-- ── Check ──────────────────────────────────────── -->
+    <section class="card" aria-labelledby="h-check">
+      <h2 id="h-check">Check an inbox is working</h2>
+      <p class="lead">Optional. Paste the web app address (your sheet’s <strong>Settings</strong> tab shows it) to see whether it’s on and which version it runs. Nothing can be changed from here.</p>
+      <label for="in-url">Web app address <span class="hint">Starts with https://script.google.com/ and ends in /exec.</span></label>
+      <input id="in-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec">
       <div class="buttons">
-        <button id="make" class="btn primary" type="button">Make the QR code</button>
+        <button id="check" class="btn primary" type="button">Check</button>
       </div>
-      <div id="make-status" class="status" role="status" aria-live="polite"></div>
-
-      <div id="qr-result" class="qr-result print-card" hidden>
-        <div id="qr" class="qr-box"></div>
-        <p id="qr-label" class="qr-label"></p>
-        <p class="qr-sub">Scan with the iPad camera</p>
-        <p id="qr-expiry" class="qr-sub"></p>
-        <div class="buttons no-print">
-          <button id="qr-copy" class="btn" type="button">Copy link</button>
-          <button id="qr-png" class="btn" type="button">Download picture</button>
-          <button id="qr-print" class="btn primary" type="button">Print</button>
-        </div>
-        <p id="qr-link" class="link-out no-print"></p>
-        <div class="status warn no-print tips">
-          <strong>Keeping it safe</strong>
-          <ul>
-            <li>Show it while students join, then take it down. Anyone who joins with it can send work to your inbox (they can never read it).</li>
-            <li>If a QR code or link spreads, cancel it (step 2, or tick <strong>Cancel</strong> in your sheet’s <strong>Class codes</strong> tab): no more iPads can join with it, and joined iPads keep sending. <strong>Disconnect every iPad</strong> stops joined iPads too.</li>
-            <li>Open students’ pictures and PDFs in Google Drive’s viewer rather than downloading them, and be wary of web links inside answers.</li>
-          </ul>
-        </div>
-      </div>
+      <div id="check-status" class="status" role="status" aria-live="polite"></div>
     </section>
 
     <!-- ── Turning it off ─────────────────────────────── -->
     <section class="card" aria-labelledby="h-off">
       <h2 id="h-off">Turning the inbox off</h2>
-      <p class="lead">Use the buttons in step 2, or the <strong>Classroom Inbox</strong> menu in your sheet (next to Help). Both work from any computer where you’re signed in to Google.</p>
+      <p class="lead">Use the <strong>Classroom Inbox</strong> menu in your sheet (next to Help), from any computer where you’re signed in to Google.</p>
       <dl class="off-list">
-        <dt>Stop new iPads joining</dt>
-        <dd><strong>Cancel all class codes</strong> (or one code). Every class QR code and link stops working, including ones that never expire. iPads that already joined keep sending.</dd>
+        <dt>Stop one QR code</dt>
+        <dd>Tick <strong>Cancel</strong> beside it in the <strong>Class codes</strong> tab (or delete its row). No more iPads can join with it; iPads that already joined keep sending.</dd>
+        <dt>Stop every QR code</dt>
+        <dd><span class="path">Classroom Inbox › Cancel all class codes</span>. iPads that already joined keep sending.</dd>
         <dt>Pause everything for now</dt>
-        <dd><strong>Pause inbox</strong>, or set <strong>Inbox</strong> to <em>Paused</em> in the sheet’s Settings tab. Students are told your inbox is turned off, and nothing is saved. <strong>Resume</strong> turns it back on; the address, keys and QR codes stay the same.</dd>
+        <dd><span class="path">Classroom Inbox › Pause inbox</span>, or set <strong>Inbox</strong> to <em>Paused</em> in the Settings tab. Students are told your inbox is turned off, and nothing is saved. <span class="path">Resume inbox</span> turns it back on.</dd>
         <dt>Disconnect every iPad</dt>
-        <dd><strong>Disconnect every iPad</strong>. The inbox makes a new sending key and cancels every class code; students need a new class QR code to send again. Your teacher key doesn’t change.</dd>
+        <dd><span class="path">Classroom Inbox › Disconnect every iPad</span>. Every iPad needs a new class QR code to send again, and every code is cancelled.</dd>
         <dt>Turn it off for good</dt>
         <dd>In the sheet, <strong>Extensions › Apps Script › Deploy › Manage deployments</strong>, select the deployment, then click the <strong>Archive</strong> icon (the box with an arrow, next to the pencil). The web address stops working. To remove the script’s access to your Google account too, go to <a href="https://myaccount.google.com/connections" target="_blank" rel="noopener">your Google account’s third-party connections</a> and remove it. Your spreadsheets and PDFs stay in Drive until you delete them.</dd>
       </dl>
-      <p class="hint">The buttons and menu need inbox script version 7 (step 2 shows your version). Archiving works with any version.</p>
     </section>
 
     <!-- ── Tools ──────────────────────────────────────── -->
     <section class="card" aria-labelledby="h-tools">
       <h2 id="h-tools">Your tools</h2>
-      <p id="tools-lead" class="lead">Check the connection (step 2) to see which tools your inbox accepts.</p>
+      <p id="tools-lead" class="lead">Where each tool’s work goes, inside your Classroom Inbox folder (and inside each group’s folder).</p>
       <ul id="tools" class="tool-list"></ul>
     </section>
   </main>

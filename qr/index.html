@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'none'; worker-src 'none'; manifest-src 'self'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Class QR code</title>
+  <meta name="theme-color" content="#185FA5">
+  <link rel="icon" href="../icons/inbox.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../css/site.css">
+  <script type="module" src="../js/qr-page.js"></script>
+</head>
+<body class="qr-page">
+  <header class="appbar no-print">
+    <img src="../icons/inbox.svg" alt="" width="40" height="40">
+    <div class="title">Class QR code</div>
+  </header>
+  <main id="main">
+    <section class="card printing">
+      <div id="qr-result" class="qr-result print-card" hidden>
+        <div id="qr" class="qr-box"></div>
+        <p id="qr-label" class="qr-label"></p>
+        <p class="qr-sub">Scan with the iPad camera</p>
+        <p id="qr-expiry" class="qr-sub"></p>
+        <div class="buttons no-print">
+          <button id="qr-print" class="btn primary" type="button">Print</button>
+          <button id="qr-png" class="btn" type="button">Download picture</button>
+          <button id="qr-copy" class="btn" type="button">Copy link</button>
+        </div>
+        <p id="qr-link" class="link-out no-print"></p>
+        <div class="status warn no-print tips">
+          <strong>Keeping it safe</strong>
+          <ul>
+            <li>Show it while students join, then take it down. Anyone who joins with it can send work to your inbox (they can never read it).</li>
+            <li>If it spreads, tick <strong>Cancel</strong> beside it in your sheet’s <strong>Class codes</strong> tab: no more iPads can join with it, and joined iPads keep sending.</li>
+          </ul>
+        </div>
+      </div>
+      <div id="qr-none" class="no-print">
+        <h1>No class code here</h1>
+        <p>Open this page from your Classroom Inbox sheet: in the <strong>Class codes</strong> tab, click <strong>Show QR code</strong> beside a code.</p>
+        <p><a href="../">How to set up Classroom Inbox</a></p>
+      </div>
+    </section>
+  </main>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

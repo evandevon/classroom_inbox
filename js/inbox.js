@@ -2,14 +2,13 @@
 // Every POST is a JSON body with no Content-Type header: a "simple"
 // request, so the browser skips the CORS pre-flight Apps Script can't answer.
 
-import { classesIn, addingClass } from './classes.js';
+import { classesIn, membershipsIn, addingMembership, SETTINGS_KEY } from './classes.js';
 import { isInboxUrl } from './links.js';
 
 /** The newest script version, as shipped in apps-script/Classroom-Inbox.gs. */
-export const LATEST_VERSION = 7;
+export const LATEST_VERSION = 8;
 
-/** Where PagePal and Word Helper keep the connection (same origin, so shared). */
-export const SETTINGS_KEY = 'pagepal.settings';
+export { SETTINGS_KEY };
 
 export async function postJson(url, body) {
   if (!isInboxUrl(url)) return { ok: false, error: 'bad-request' };
@@ -47,60 +46,37 @@ export async function inboxInfo(url) {
   return { ok: true, version, tools, name: info.name ? String(info.name) : 'PagePal Inbox', paused: info.paused === true };
 }
 
-/**
- * Teacher page: a new class code. teacherKey is the teacher key (version 7);
- * older scripts read the same value as `secret`. ipads: how many iPads may
- * join with it (0 = no limit; version 7).
- */
-export function newJoinCode(url, teacherKey, days, label, ipads = 0) {
-  return postJson(url, { action: 'newJoin', teacherKey, secret: teacherKey, days, label, ipads });
-}
-
-/**
- * Teacher page, version 7: run the inbox. op: 'status' | 'setPaused' |
- * 'setLimits' | 'cancelCode' | 'cancelAllCodes' | 'resetSendingKey'.
- * → {ok, version, paused, limits, problems, today, codes} or {ok: false, error}
- */
-export function adminCall(url, teacherKey, op, extra = {}) {
-  return postJson(url, { action: 'admin', teacherKey, op, ...extra });
-}
-
-/** Join page: swap a class QR code's join code for the sending key. */
+/** Join page: swap a class QR code's join code for the sending key and its classes. */
 export function joinInbox(url, join) {
   return postJson(url, { action: 'join', join });
 }
 
-/** The saved connection {name, url, secret}, or null. */
-export function readConnection(storage = localStorage) {
+function readSettings(storage) {
   try {
     const s = JSON.parse(storage.getItem(SETTINGS_KEY));
-    const t = s && s.teacher;
-    if (!t || typeof t !== 'object' || !isInboxUrl(t.url) || !t.secret) return null;
-    return { name: String(t.name || 'my teacher').slice(0, 80), url: t.url, secret: String(t.secret) };
+    return s && typeof s === 'object' && !Array.isArray(s) ? s : {};
   } catch {
-    return null;
+    return {};
   }
 }
 
-/** Every class saved on this device (see classes.js). */
+/** Every class this device can send to (see classes.js). */
 export function readClasses(storage = localStorage) {
-  try {
-    const s = JSON.parse(storage.getItem(SETTINGS_KEY));
-    return classesIn(s || {}).filter(c => isInboxUrl(c.url));
-  } catch {
-    return [];
-  }
+  return classesIn(readSettings(storage));
+}
+
+/** Every class code this device joined with (see classes.js). */
+export function readMemberships(storage = localStorage) {
+  return membershipsIn(readSettings(storage));
 }
 
 /**
- * Add the class to this device's list (shared iPads keep several) and make it
- * the one used last, where both tools look, keeping every other setting.
+ * Save what joining gave us, where PagePal and Word Helper both look,
+ * keeping every other setting. → true, or false if storage is blocked.
  */
-export function saveConnection({ name, url, secret }, storage = localStorage) {
-  let s = {};
-  try { s = JSON.parse(storage.getItem(SETTINGS_KEY)) || {}; } catch { s = {}; }
-  if (!s || typeof s !== 'object' || Array.isArray(s)) s = {};
-  Object.assign(s, addingClass(s, { name, url, secret }));
+export function saveMembership(m, storage = localStorage) {
+  const s = readSettings(storage);
+  Object.assign(s, addingMembership(s, m));
   try {
     storage.setItem(SETTINGS_KEY, JSON.stringify(s));
     return true;
@@ -121,6 +97,7 @@ export const INBOX_ERRORS = {
   paused: 'Your teacher’s inbox is turned off right now. Tell your teacher.',
   'code-full': 'That class QR code has been used by as many iPads as it allows. Ask your teacher for a new one.',
   limit: 'Your teacher’s inbox has reached today’s limit. Try again tomorrow, or tell your teacher.',
+  'no-class': 'That class isn’t in your teacher’s inbox any more. Ask your teacher.',
 };
 
 export function inboxError(code) {

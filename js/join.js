@@ -5,8 +5,7 @@
 // The key is never shown or logged, and the code leaves the address bar.
 
 import { decodeTeacher, isExpired, teacherCodeFrom } from './links.js';
-import { joinInbox, readClasses, saveConnection, inboxError } from './inbox.js';
-import { classKey } from './classes.js';
+import { joinInbox, readClasses, saveMembership, inboxError } from './inbox.js';
 import { KNOWN_TOOLS } from './tools.js';
 
 const $ = sel => document.querySelector(sel);
@@ -27,6 +26,9 @@ const code = params.get('teacher');
 if (code !== null) history.replaceState(null, '', location.pathname + location.hash);
 
 let teacher = null; // the class code being joined
+
+/** Expired, or an old link with a key in it (inboxes from version 8 don't take those). */
+const tooOld = found => !found.join || isExpired(found);
 /** 'A', 'A and B', 'A, B and C' */
 function listOf(classes) {
   const n = classes.map(c => c.name);
@@ -54,26 +56,25 @@ function toolButtons() {
 
 async function connect() {
   show('v-working');
-  let saved;
-  if (teacher.join) {
-    const result = await joinInbox(teacher.url, teacher.join);
-    if (!result.ok || !result.key) {
-      if (result.error === 'expired-join') return show('v-expired');
-      $('#error-msg').textContent = inboxError(result.ok ? 'bad-reply' : result.error);
-      return show('v-error');
-    }
-    saved = { name: teacher.name, url: teacher.url, secret: String(result.key) };
-  } else {
-    saved = { name: teacher.name, url: teacher.url, secret: teacher.secret }; // an older link with the key in it
+  const result = await joinInbox(teacher.url, teacher.join);
+  if (!result.ok || !result.key || !result.scope) {
+    if (result.error === 'expired-join') return show('v-expired');
+    $('#error-msg').textContent = inboxError(result.ok ? 'bad-reply' : result.error);
+    return show('v-error');
   }
-  if (!saveConnection(saved)) {
+  const classes = Array.isArray(result.classes) ? result.classes : [];
+  const saved = saveMembership({ url: teacher.url, secret: String(result.key), scope: String(result.scope), label: String(result.label || teacher.name), classes });
+  if (!saved) {
     $('#error-msg').textContent = 'This browser won’t let the page save the connection. If Private Browsing is on, turn it off and scan the QR code again.';
     return show('v-error');
   }
   toolButtons();
+  $('#done-these').textContent = classes.length
+    ? `Students can now send work to ${listOf(classes)}. They choose their class when they send.`
+    : 'Your teacher hasn’t added any classes to this code yet. They’ll appear here by themselves once they do.';
   const all = readClasses();
-  $('#done-classes').hidden = all.length < 2;
-  $('#done-classes').textContent = `Classes on this iPad: ${listOf(all)}. When students send work, they choose their class. To remove one, use Settings in PagePal or Word Helper.`;
+  $('#done-classes').hidden = all.length <= classes.length;
+  $('#done-classes').textContent = `All the classes on this iPad: ${listOf(all)}. To remove some, use Settings in PagePal or Word Helper.`;
   show('v-done');
 }
 
@@ -81,9 +82,9 @@ async function connect() {
 function ask(found) {
   teacher = found;
   setClassName(teacher.name);
-  const others = readClasses().filter(c => classKey(c) !== classKey(teacher));
+  const others = readClasses();
   $('#ask-switch').hidden = !others.length;
-  if (others.length) $('#ask-switch').textContent = `This iPad already has ${listOf(others)}. Saying yes adds ${teacher.name} too; students choose their class when they send work.`;
+  if (others.length) $('#ask-switch').textContent = `This iPad already has ${listOf(others)}. Saying yes keeps those and adds this code’s classes; students choose their class when they send work.`;
   show('v-ask');
 }
 
@@ -119,7 +120,7 @@ $('#paste-form').addEventListener('submit', e => {
   const pasted = codeFromPaste(text);
   const found = pasted ? decodeTeacher(pasted) : null;
   if (!found) return pasteMessage('That isn’t a class link. Copy the whole link your teacher shared (it starts with https:// and has ?teacher= in it), then paste it again.');
-  if (isExpired(found)) return pasteMessage('That class link has expired. Ask your teacher for a new one.');
+  if (tooOld(found)) return pasteMessage('That class link has expired. Ask your teacher for a new one.');
   pasteMessage('');
   $('#paste-link').value = '';
   ask(found);
@@ -138,6 +139,6 @@ if (code === null) {
 } else {
   const found = decodeTeacher(code);
   if (!found) show('v-bad');
-  else if (isExpired(found)) show('v-expired');
+  else if (tooOld(found)) show('v-expired');
   else ask(found);
 }
