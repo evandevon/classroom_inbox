@@ -231,6 +231,12 @@ test('the web app address is remembered in Settings; a test (/dev) address is ne
   tab.put(urlRow, 2, 'https://script.google.com/macros/s/PASTED/exec');
   const again = makeCode(env, 'All classes');
   assert.equal(decode(again.link).u, 'https://script.google.com/macros/s/PASTED/exec');
+  // A school account's address (…/a/macros/<domain>/s/…) is made plain, so iPads aren't asked to sign in.
+  tab.put(urlRow, 2, 'https://script.google.com/a/macros/education.nsw.gov.au/s/SCHOOL/exec');
+  assert.equal(decode(makeCode(env, 'All classes').link).u, 'https://script.google.com/macros/s/SCHOOL/exec');
+  const school = load({ webUrl: 'https://script.google.com/a/macros/education.nsw.gov.au/s/LIVE/exec' });
+  school.setup();
+  assert.equal(settingsTab(school).get(urlRow, 2).v, 'https://script.google.com/macros/s/LIVE/exec');
   // Once deployed, the real address replaces it.
   const live = load({ webUrl: 'https://script.google.com/macros/s/LIVE/exec' });
   live.setup();

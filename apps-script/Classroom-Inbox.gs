@@ -480,14 +480,25 @@ function webAppUrl_() {
 const EXEC_URL = /^https:\/\/script\.google\.com\/[\w\/.-]+\/exec$/;
 
 /**
+ * For a school (Google Workspace) account, Google gives the address as
+ * …/a/macros/<school domain>/s/<id>/exec, which only lets people signed in to
+ * that school through: an iPad gets a sign-in page instead of the inbox. The
+ * same deployment at …/macros/s/<id>/exec lets anyone through, as the
+ * deployment's "Who has access: Anyone" intends.
+ */
+function plainUrl_(url) {
+  return String(url || '').replace(/^https:\/\/script\.google\.com\/a\/macros\/[^\/]+\/s\//, 'https://script.google.com/macros/s/');
+}
+
+/**
  * The address class codes send iPads to: the deployed web app (ending in
  * /exec), remembered in the Settings tab. Google sometimes gives a script
  * its test address instead, so the Settings tab is the fallback.
  */
 function inboxUrl_() {
-  const live = webAppUrl_();
+  const live = plainUrl_(webAppUrl_());
   const sheet = settingsTab_(false);
-  const saved = sheet ? String(sheet.getRange(SETTINGS_URL_ROW, 2).getValue() || '').trim() : '';
+  const saved = sheet ? plainUrl_(String(sheet.getRange(SETTINGS_URL_ROW, 2).getValue() || '').trim()) : '';
   if (EXEC_URL.test(live)) {
     if (sheet && saved !== live) sheet.getRange(SETTINGS_URL_ROW, 2).setValue(live);
     return live;
