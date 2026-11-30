@@ -608,32 +608,37 @@ function startsWith_(bytes, at, sig) {
 
 // ── Google Drive and Sheets, limited to files this script creates ───
 // (Apps Script's built-in DriveApp and SpreadsheetApp.openById ask for your
-//  whole Drive or every spreadsheet, so the Drive and Sheets APIs are used
-//  directly with the narrower "drive.file" permission.)
+//  whole Drive or every spreadsheet, so the Drive and Sheets API services are
+//  used instead, with the narrower "drive.file" permission. Going through the
+//  services rather than web addresses means no "connect to an external
+//  service" permission either.)
 
-const DRIVE = 'https://www.googleapis.com/drive/v3/files';
-const SHEETS = 'https://sheets.googleapis.com/v4/spreadsheets';
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
 const SHEET_MIME = 'application/vnd.google-apps.spreadsheet';
 
-function driveCall_(method, url, payload, contentType) {
-  const options = {
-    method: method,
-    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
-    muteHttpExceptions: true,
-  };
-  if (payload !== undefined) { options.payload = payload; options.contentType = contentType; }
-  const res = UrlFetchApp.fetch(url, options);
-  const code = res.getResponseCode();
-  if (code >= 300) throw new Error('Google error ' + code + ': ' + res.getContentText().slice(0, 300));
-  const text = res.getContentText();
-  return text ? JSON.parse(text) : {};
+/**
+ * Run a Drive or Sheets API call. Errors come back as "Google error <code>: …"
+ * so callers can tell "not found" (404) or "not allowed" (403) from a hiccup.
+ */
+function api_(call) {
+  try {
+    return call();
+  } catch (err) {
+    const msg = String((err && err.message) || err);
+    let code = err && err.details && err.details.code;
+    if (!code) {
+      code = /not found/i.test(msg) ? 404
+        : /has not been used|is disabled|permission|forbidden|insufficient/i.test(msg) ? 403
+        : /invalid|bad request|unable to parse/i.test(msg) ? 400 : 500;
+    }
+    throw new Error('Google error ' + code + ': ' + msg.slice(0, 300));
+  }
 }
 
 function createFile_(name, mimeType, parentId) {
   const meta = { name: name, mimeType: mimeType };
   if (parentId) meta.parents = [parentId];
-  return driveCall_('post', DRIVE + '?fields=id', JSON.stringify(meta), 'application/json').id;
+  return api_(function () { return Drive.Files.create(meta, null, { fields: 'id' }); }).id;
 }
 
 /** Is this file or folder still there (and not in the bin)? */
@@ -641,7 +646,7 @@ function fileExists_(id) {
   const cache = CacheService.getScriptCache();
   if (cache.get('exists-' + id)) return true; // checked in the last 10 minutes
   try {
-    const f = driveCall_('get', DRIVE + '/' + encodeURIComponent(id) + '?fields=id,trashed');
+    const f = api_(function () { return Drive.Files.get(id, { fields: 'id,trashed' }); });
     if (f.trashed) return false;
     cache.put('exists-' + id, '1', 600);
     return true;
@@ -693,12 +698,12 @@ function moveIntoTop_(tool, notes) {
   if (!folderId || movedMap_()[tool] === folderId) return;
   const top = topFolderId_();
   try {
-    const f = driveCall_('get', DRIVE + '/' + encodeURIComponent(folderId) + '?fields=parents');
+    const f = api_(function () { return Drive.Files.get(folderId, { fields: 'parents' }); });
     const parents = f.parents || [];
     if (parents.indexOf(top) < 0) {
-      let url = DRIVE + '/' + encodeURIComponent(folderId) + '?fields=id,parents&addParents=' + encodeURIComponent(top);
-      if (parents.length) url += '&removeParents=' + encodeURIComponent(parents.join(','));
-      driveCall_('patch', url, '{}', 'application/json');
+      const how = { fields: 'id,parents', addParents: top };
+      if (parents.length) how.removeParents = parents.join(',');
+      api_(function () { return Drive.Files.update({}, folderId, null, how); });
     }
     setMoved_(tool, folderId);
   } catch (err) {
@@ -748,12 +753,14 @@ function toolSheet_(tool) {
     props.deleteProperty(t.tabProp);
     setCount_(tool, 0, '');
   }
-  const info = driveCall_('get', SHEETS + '/' + encodeURIComponent(id) + '?fields=sheets.properties.sheetId');
+  const info = api_(function () { return Sheets.Spreadsheets.get(id, { fields: 'sheets.properties.sheetId' }); });
   const tab = info.sheets[0].properties.sheetId;
-  driveCall_('post', SHEETS + '/' + encodeURIComponent(id) + ':batchUpdate', JSON.stringify({ requests: [
-    { updateSheetProperties: { properties: { sheetId: tab, title: 'Submissions', gridProperties: { frozenRowCount: 1 } },
-      fields: 'title,gridProperties.frozenRowCount' } },
-  ] }), 'application/json');
+  api_(function () {
+    return Sheets.Spreadsheets.batchUpdate({ requests: [
+      { updateSheetProperties: { properties: { sheetId: tab, title: 'Submissions', gridProperties: { frozenRowCount: 1 } },
+        fields: 'title,gridProperties.frozenRowCount' } },
+    ] }, id);
+  });
   appendCells_({ id: id, tab: tab }, [t.headers], true);
   props.setProperty(t.tabProp, String(tab)); // marks it ready
   try { writeHomeRow_(tool); } catch (err) { /* setup writes the Tools tab anyway */ }
@@ -783,7 +790,7 @@ function appendCells_(target, rows, bold) {
       rows: rows.slice(i, i + 500).map(function (r) { return { values: r.map(cellOf) }; }),
       fields: '*',
     } }] };
-    driveCall_('post', SHEETS + '/' + encodeURIComponent(target.id) + ':batchUpdate', JSON.stringify(body), 'application/json');
+    api_(function () { return Sheets.Spreadsheets.batchUpdate(body, target.id); });
   }
 }
 
@@ -813,15 +820,9 @@ function safeName_(s) {
 }
 
 function driveUpload_(blob, folderId) {
-  const boundary = 'inbox' + newCode_(12);
-  const meta = JSON.stringify({ name: blob.getName(), parents: [folderId] });
-  const head = Utilities.newBlob('--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + meta +
-    '\r\n--' + boundary + '\r\nContent-Type: ' + blob.getContentType() + '\r\n\r\n').getBytes();
-  const tail = Utilities.newBlob('\r\n--' + boundary + '--').getBytes();
-  const body = head.concat(blob.getBytes(), tail);
-  const file = driveCall_('post',
-    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink',
-    body, 'multipart/related; boundary=' + boundary);
+  const file = api_(function () {
+    return Drive.Files.create({ name: blob.getName(), parents: [folderId] }, blob, { fields: 'id,webViewLink' });
+  });
   return file.webViewLink || ('https://drive.google.com/file/d/' + file.id + '/view');
 }
 
@@ -977,11 +978,11 @@ function recordArrival_(tool, when) {
 /** Set-up: count the rows already in a tool's spreadsheet. */
 function recount_(tool) {
   const target = withLock_(function () { return toolSheet_(tool); });
-  const info = driveCall_('get', SHEETS + '/' + encodeURIComponent(target.id) + '?fields=sheets.properties(sheetId,title)');
+  const info = api_(function () { return Sheets.Spreadsheets.get(target.id, { fields: 'sheets.properties(sheetId,title)' }); });
   const tab = (info.sheets || []).filter(function (s) { return s.properties.sheetId === target.tab; })[0];
   if (!tab) return;
   const range = "'" + tab.properties.title.replace(/'/g, "''") + "'!A2:A";
-  const got = driveCall_('get', SHEETS + '/' + encodeURIComponent(target.id) + '/values/' + encodeURIComponent(range));
+  const got = api_(function () { return Sheets.Spreadsheets.Values.get(target.id, range); });
   const rows = (got.values || []).filter(function (r) { return r && r[0] !== undefined && r[0] !== ''; });
   setCount_(tool, rows.length, rows.length ? String(rows[rows.length - 1][0]) : '');
 }

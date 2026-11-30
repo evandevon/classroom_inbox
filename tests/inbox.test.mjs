@@ -3,6 +3,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { load, FakeGoogle, FakeSpreadsheet, PDF, JPEG } from './gs-mock.mjs';
 
 const SHEET = 'application/vnd.google-apps.spreadsheet';
@@ -695,4 +696,17 @@ test('the sheet menu, pop-ups, and the template', () => {
   env.run('confirmResetCode()');
   assert.notEqual(key(env), k);
   assert.equal(env.ss.sheets[0].name, 'Start here', 'Start here is the first tab');
+});
+
+test('asks Google for only the narrow permissions, and no outside connections', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../apps-script/appsscript.json', import.meta.url), 'utf8'));
+  assert.deepEqual(manifest.oauthScopes.sort(), [
+    'https://www.googleapis.com/auth/drive.file',
+    'https://www.googleapis.com/auth/script.container.ui',
+    'https://www.googleapis.com/auth/spreadsheets.currentonly',
+  ]);
+  assert.deepEqual(manifest.dependencies.enabledAdvancedServices.map(s => s.serviceId).sort(), ['drive', 'sheets']);
+  const code = readFileSync(new URL('../apps-script/Classroom-Inbox.gs', import.meta.url), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+  assert.doesNotMatch(code, /UrlFetchApp|getOAuthToken|DriveApp\.|SpreadsheetApp\.openBy/);
 });

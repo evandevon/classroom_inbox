@@ -27,7 +27,6 @@ test('the script and manifest are on the page, ready to copy', async ({ page, co
   expect(JSON.parse(await page.evaluate(() => navigator.clipboard.readText())).oauthScopes).toEqual([
     'https://www.googleapis.com/auth/spreadsheets.currentonly',
     'https://www.googleapis.com/auth/drive.file',
-    'https://www.googleapis.com/auth/script.external_request',
     'https://www.googleapis.com/auth/script.container.ui',
   ]);
   await expect(page.getByRole('link', { name: 'Download it' })).toHaveAttribute('download', 'Classroom-Inbox.gs');
@@ -406,4 +405,16 @@ test('the security policy blocks nothing the pages need (teacher page, join page
   expect(violations).toEqual([]);
   const csp = await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content');
   expect(csp).toContain("script-src 'self'");
+});
+
+test('"here’s what they mean" opens the plain-words box about Google’s screens', async ({ page }) => {
+  await page.goto('/');
+  const box = page.locator('#google-asks');
+  await expect(box).not.toHaveAttribute('open', '');
+  await page.locator('#tab-hand').click();
+  await page.locator('#panel-hand a.open-details').click();
+  await expect(box).toHaveAttribute('open', '');
+  await expect(box).toContainText('Select all');
+  await expect(box).toContainText('only this sheet');
+  await expect(page.locator('#panel-hand')).toContainText('rename it Classroom Inbox');
 });

@@ -512,5 +512,17 @@ function renderTools(accepted) {
 
 renderTools(null);
 
+// "Here's what they mean" links open the explanation box and go to it.
+for (const a of document.querySelectorAll('a.open-details')) {
+  a.addEventListener('click', e => {
+    const box = document.querySelector(a.getAttribute('href'));
+    if (!box) return;
+    e.preventDefault();
+    box.open = true;
+    box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    box.querySelector('summary').focus({ preventScroll: true });
+  });
+}
+
 // Tells the start-up check in the page that the code loaded.
 window.__inboxReady = true;

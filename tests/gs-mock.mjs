@@ -1,5 +1,6 @@
 // Stand-ins for the Apps Script services the Classroom Inbox script uses,
-// plus a small fake of the Drive and Sheets REST APIs behind UrlFetchApp.
+// plus a small fake of the Drive and Sheets APIs behind the advanced services
+// (Drive, Sheets), modelled as REST calls so failures look like Google's.
 // load() runs the .gs file in a fresh sandbox and returns helpers.
 
 import { readFileSync } from 'node:fs';
@@ -127,6 +128,47 @@ export class FakeGoogle {
   }
 }
 
+// The Drive and Sheets advanced services, as the script sees them. Each call
+// goes through the fake REST API above; a failing reply throws the way
+// Apps Script does (a message plus details.code).
+export function services(google) {
+  const call = (method, url, payload) => {
+    const res = google.fetch(url, payload === undefined ? { method } : { method, payload: typeof payload === 'string' || Array.isArray(payload) ? payload : JSON.stringify(payload) });
+    const code = res.getResponseCode();
+    const text = res.getContentText();
+    if (code >= 300) {
+      let msg = text;
+      try { msg = JSON.parse(text).error.message; } catch (e) { /* plain text */ }
+      const err = new Error('API call failed with error: ' + msg);
+      err.details = { code, message: msg };
+      throw err;
+    }
+    return text ? JSON.parse(text) : {};
+  };
+  const q = o => { const u = new URLSearchParams(); for (const k in o || {}) u.set(k, o[k]); const t = u.toString(); return t ? '?' + t : ''; };
+  const D = 'https://www.googleapis.com/drive/v3/files';
+  const S = 'https://sheets.googleapis.com/v4/spreadsheets/';
+  return {
+    Drive: { Files: {
+      create(meta, blob, opts) {
+        if (!blob) return call('post', D + q(opts), meta);
+        const boundary = 'b' + randomUUID();
+        const head = Buffer.from('--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify(meta) +
+          '\r\n--' + boundary + '\r\nContent-Type: ' + blob.getContentType() + '\r\n\r\n', 'utf8');
+        const body = [...head, ...blob.getBytes().map(b => b & 0xff), ...Buffer.from('\r\n--' + boundary + '--')];
+        return call('post', 'https://www.googleapis.com/upload/drive/v3/files' + q({ uploadType: 'multipart', ...opts }), body);
+      },
+      get: (id, opts) => call('get', D + '/' + encodeURIComponent(id) + q(opts)),
+      update: (meta, id, blob, opts) => call('patch', D + '/' + encodeURIComponent(id) + q(opts), meta),
+    } },
+    Sheets: { Spreadsheets: {
+      get: (id, opts) => call('get', S + encodeURIComponent(id) + q(opts)),
+      batchUpdate: (body, id) => call('post', S + encodeURIComponent(id) + ':batchUpdate', body),
+      Values: { get: (id, range) => call('get', S + encodeURIComponent(id) + '/values/' + encodeURIComponent(range)) },
+    } },
+  };
+}
+
 // ── The attached spreadsheet (SpreadsheetApp) ───────────
 
 class RichText {
@@ -201,8 +243,8 @@ export function load({ google = new FakeGoogle(), ss = new FakeSpreadsheet(), pr
   const logs = [];
   const sandbox = {
     console,
-    UrlFetchApp: { fetch: (url, o) => google.fetch(url, o) },
-    ScriptApp: { getOAuthToken: () => 'token', getService: () => ({ getUrl: () => webUrl }) },
+    ...services(google),
+    ScriptApp: { getService: () => ({ getUrl: () => webUrl }) },
     PropertiesService: {
       getScriptProperties: () => ({
         getProperty: k => (store.has(k) ? store.get(k) : null),
