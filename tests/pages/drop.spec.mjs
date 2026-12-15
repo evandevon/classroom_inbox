@@ -358,3 +358,13 @@ test('while sending: a left-to-right sweep and a timer, then they go', async ({ 
   await expect(item).toContainText('✓ Sent', { timeout: 6000 });
   await expect(item.locator('.sweep')).toHaveCount(0);
 });
+
+test('File drop: scanning a code the iPad already has goes straight back to sending', async ({ page }) => {
+  const inbox = await standInInbox(page, { tools: FILE_DROP, joins: {} });
+  await openDrop(page);
+  await page.getByRole('button', { name: /Teacher: connect this iPad/ }).click();
+  await page.getByLabel('Or paste a class link').fill(joinLink({ n: 'Mr Evans 3/4B' }));
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await expect(page.getByLabel('Your name')).toBeVisible();
+  expect(inbox.requests.filter(r => r.method === 'POST' && JSON.parse(r.body || '{}').action === 'join')).toHaveLength(0);
+});

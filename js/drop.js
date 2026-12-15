@@ -50,6 +50,9 @@ function tryCode(text) {
   const code = codeFromText(text);
   const found = code ? decodeTeacher(code) : null;
   if (!found) return connectMessage('That isn’t a class QR code or link. Use one from your teacher’s Classroom Inbox sheet.');
+  // Already connected to this inbox for all its classes, or with a code for the same classes: nothing to ask.
+  const has = (readSettings().memberships || []).some(m => m && !m.stale && m.url === found.url && (m.scope === 'all' || m.label === found.name));
+  if (has) { connectMessage(''); return start(); }
   if (!found.join || isExpired(found)) return connectMessage('That class QR code has expired. Ask your teacher for a new one.');
   connectMessage('');
   joining = found;
