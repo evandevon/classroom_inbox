@@ -5,7 +5,7 @@
 // The key is never shown or logged, and the code leaves the address bar.
 
 import { decodeTeacher, isExpired, teacherCodeFrom } from './links.js';
-import { joinInbox, readClasses, saveMembership, inboxError } from './inbox.js';
+import { joinInbox, readClasses, readMemberships, saveMembership, inboxError } from './inbox.js';
 import { KNOWN_TOOLS } from './tools.js';
 
 const $ = sel => document.querySelector(sel);
@@ -69,12 +69,34 @@ async function connect() {
     return show('v-error');
   }
   toolButtons();
+  $('#h-done').textContent = 'You’re connected';
   $('#done-these').textContent = classes.length
     ? `Students can now send work to ${listOf(classes)}. They choose their class when they send.`
     : 'Your teacher hasn’t added any classes to this code yet. They’ll appear here by themselves once they do.';
   const all = readClasses();
   $('#done-classes').hidden = all.length <= classes.length;
   $('#done-classes').textContent = `All the classes on this iPad: ${listOf(all)}. To remove some, use Settings in PagePal or Word Helper.`;
+  show('v-done');
+}
+
+/**
+ * The iPad already has what this code gives: a working connection to the same
+ * inbox that covers all its classes, or one made with a code for the same
+ * classes (the code's name matches). Then there's nothing to ask: go straight
+ * to the tools. A disconnected one (stale) doesn't count.
+ */
+function alreadyHas(found) {
+  return readMemberships().find(m => !m.stale && m.url === found.url && (m.scope === 'all' || m.label === found.name)) || null;
+}
+
+function showTools(m) {
+  toolButtons();
+  $('#h-done').textContent = 'Already connected';
+  const classes = Array.isArray(m.classes) ? m.classes : [];
+  $('#done-these').textContent = classes.length
+    ? `This iPad already sends work to ${listOf(classes)}. Choose what to open.`
+    : 'This iPad is already connected to your teacher. Choose what to open.';
+  $('#done-classes').hidden = true;
   show('v-done');
 }
 
@@ -120,10 +142,11 @@ $('#paste-form').addEventListener('submit', e => {
   const pasted = codeFromPaste(text);
   const found = pasted ? decodeTeacher(pasted) : null;
   if (!found) return pasteMessage('That isn’t a class link. Copy the whole link your teacher shared (it starts with https:// and has ?teacher= in it), then paste it again.');
-  if (tooOld(found)) return pasteMessage('That class link has expired. Ask your teacher for a new one.');
+  const has = alreadyHas(found);
+  if (!has && tooOld(found)) return pasteMessage('That class link has expired. Ask your teacher for a new one.');
   pasteMessage('');
   $('#paste-link').value = '';
-  ask(found);
+  if (has) showTools(has); else ask(found);
 });
 $('#paste-link').addEventListener('input', () => pasteMessage(''));
 document.querySelectorAll('.try-link').forEach(b => b.addEventListener('click', () => {
@@ -138,7 +161,9 @@ if (code === null) {
   showNone();
 } else {
   const found = decodeTeacher(code);
+  const has = found && alreadyHas(found);
   if (!found) show('v-bad');
+  else if (has) showTools(has); // even if the code has since expired: the iPad doesn't need it
   else if (tooOld(found)) show('v-expired');
   else ask(found);
 }

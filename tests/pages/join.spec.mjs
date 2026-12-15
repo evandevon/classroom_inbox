@@ -163,14 +163,15 @@ test('no wifi, a full code, a paused inbox: a kind message and Try again', async
   await expect(page.getByRole('heading', { name: /You’re connected/ })).toBeVisible();
 });
 
-test('joining the same code again refreshes it (no duplicate)', async ({ page }) => {
-  await standInInbox(page);
+test('scanning the same code again goes straight to the tools (no duplicate, nothing sent)', async ({ page }) => {
+  const inbox = await standInInbox(page);
   await openWith(page, link());
   await page.getByRole('button', { name: 'Yes, connect' }).click();
   await expect(page.getByRole('heading', { name: /You’re connected/ })).toBeVisible();
+  const posts = inbox.requests.filter(r => r.method === 'POST').length;
   await page.goto(link());
-  await page.getByRole('button', { name: 'Yes, connect' }).click();
-  await expect(page.getByRole('heading', { name: /You’re connected/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Already connected' })).toBeVisible();
+  expect(inbox.requests.filter(r => r.method === 'POST').length).toBe(posts);
   expect((await settings(page)).memberships).toHaveLength(1);
 });
 
@@ -245,4 +246,33 @@ test('after a bad or expired QR code, the student can paste a link instead', asy
   await expect(page.getByRole('heading', { name: 'That class QR code has expired.' })).toBeVisible();
   await page.getByRole('button', { name: 'Paste a class link' }).click();
   await expect(page.getByLabel('Got a class link instead? Paste it here.')).toBeFocused();
+});
+
+const ALL = { url: INBOX_URL, secret: KEY, scope: 'all', label: 'All classes', classes: [{ id: 'c00000001', name: 'Mr Evans 3/4B' }, { id: 'c00000002', name: 'Ms K 5/6' }], checked: Date.now() };
+
+test('already connected for all classes: scanning any code goes straight to the tools', async ({ page }) => {
+  const inbox = await standInInbox(page);
+  await openWith(page, link(), { ...OTHER_SETTINGS, memberships: [ALL] });
+  await expect(page.getByRole('heading', { name: 'Already connected' })).toBeVisible();
+  await expect(page.locator('#done-these')).toHaveText('This iPad already sends work to Mr Evans 3/4B and Ms K 5/6. Choose what to open.');
+  await expect(page.getByRole('link', { name: 'Open File drop' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Open PagePal' })).toBeVisible();
+  expect(inbox.requests.filter(r => r.method === 'POST')).toHaveLength(0);
+  expect((await settings(page)).memberships).toHaveLength(1);
+});
+
+test('already connected with the same code (same classes): straight to the tools, even once the code has expired', async ({ page }) => {
+  await standInInbox(page);
+  const one = { ...ALL, scope: 'class:c00000001', label: 'Mr Evans 3/4B', classes: [{ id: 'c00000001', name: 'Mr Evans 3/4B' }] };
+  await openWith(page, link({ x: Date.now() - 1000 }), { memberships: [one] });
+  await expect(page.getByRole('heading', { name: 'Already connected' })).toBeVisible();
+});
+
+test('connected to other classes, or disconnected, or another inbox: still asks', async ({ page }) => {
+  await standInInbox(page);
+  const art = { ...ALL, scope: 'class:c00000003', label: 'Art', classes: [{ id: 'c00000003', name: 'Art' }] };
+  for (const memberships of [[art], [{ ...ALL, stale: true }], [{ ...ALL, url: 'https://script.google.com/macros/s/OTHER/exec' }]]) {
+    await openWith(page, link(), { memberships });
+    await expect(page.getByRole('heading', { name: 'Connect this iPad to Mr Evans 3/4B?' })).toBeVisible();
+  }
 });
