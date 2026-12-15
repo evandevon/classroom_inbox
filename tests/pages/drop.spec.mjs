@@ -337,3 +337,24 @@ test('no classes in the teacher’s list yet: a clear message', async ({ page })
   await openDrop(page);
   await expect(page.locator('#problem-msg')).toHaveText('Your teacher hasn’t added any classes yet. Tell your teacher.');
 });
+
+test('while sending: a left-to-right sweep and a timer, then they go', async ({ page }) => {
+  await standInInbox(page, { tools: FILE_DROP, joins: {} });
+  await openDrop(page);
+  await page.route(INBOX_URL + '**', async (route, req) => {
+    const body = JSON.parse(req.postData() || '{}');
+    if (body.action === 'submit') await new Promise(r => setTimeout(r, 2500)); // a slow upload
+    return route.fallback();
+  });
+  await page.getByLabel('Your name').fill('Leo');
+  await chooseClass(page);
+  await pick(page, [{ name: 'a.pdf', mimeType: 'application/pdf', buffer: PDF }]);
+  await sendButton(page).click();
+  const item = page.locator('.file-item');
+  await expect(item.locator('.sweep[role=progressbar]')).toBeVisible();
+  await expect(item.locator('progress')).toHaveCount(0);
+  await expect(item.locator('.f-state')).toHaveText(/^Sending \(0 MB\)… 0:0[0-2]$/);
+  await expect(item.locator('.f-state')).toHaveText(/^Sending \(0 MB\)… 0:0[1-3]$/, { timeout: 4000 });
+  await expect(item).toContainText('✓ Sent', { timeout: 6000 });
+  await expect(item.locator('.sweep')).toHaveCount(0);
+});

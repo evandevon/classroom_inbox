@@ -238,16 +238,52 @@ function setState(item, text, cls = '') {
   item.li.querySelector('.f-state').textContent = text;
 }
 
+/**
+ * The bar under a file: a number (0…1) shows real progress (shrinking a
+ * video); undefined shows a stripe sweeping left to right, for steps whose
+ * progress the browser can't report (sending, getting a picture ready);
+ * null removes it.
+ */
 function setProgress(item, value) {
   let bar = item.li.querySelector('progress');
-  if (value === null) { if (bar) bar.remove(); return; }
+  let sweep = item.li.querySelector('.sweep');
+  if (value === null || value === undefined) { if (bar) bar.remove(); }
+  if (value === null || typeof value === 'number') { if (sweep) sweep.remove(); }
+  if (value === null) return;
+  if (value === undefined) {
+    if (!sweep) {
+      sweep = document.createElement('div');
+      sweep.className = 'sweep';
+      sweep.setAttribute('role', 'progressbar');
+      sweep.setAttribute('aria-label', 'Working on ' + item.file.name);
+      sweep.append(document.createElement('span'));
+      item.li.append(sweep);
+    }
+    return;
+  }
   if (!bar) {
     bar = document.createElement('progress');
     bar.max = 1;
     bar.setAttribute('aria-label', 'Progress for ' + item.file.name);
     item.li.append(bar);
   }
-  if (value === undefined) bar.removeAttribute('value'); else bar.value = value;
+  bar.value = value;
+}
+
+/** "label 0:14", counting up each second until stopTimer. */
+function startTimer(item, label) {
+  stopTimer(item);
+  const start = Date.now();
+  const tick = () => {
+    const t = Math.floor((Date.now() - start) / 1000);
+    item.li.querySelector('.f-state').textContent = `${label} ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+  };
+  tick();
+  item.timer = setInterval(tick, 1000);
+}
+
+function stopTimer(item) {
+  if (item.timer) { clearInterval(item.timer); item.timer = null; }
 }
 
 function setButton(item, label, onClick) {
@@ -343,7 +379,7 @@ async function sendOne(item, student, inbox, info) {
     if (plan.action === 'photo') {
       setState(item, 'Getting the picture ready…');
       setProgress(item, undefined);
-      file = await photoToJpeg(item.file, plan.limit);
+      try { file = await photoToJpeg(item.file, plan.limit); } finally { setProgress(item, null); }
       const was = extOf(item.file.name);
       if (was && was !== 'jpg' && was !== 'jpeg') extra.convertedFrom = was;
     } else if (plan.action === 'shrink') {
@@ -371,7 +407,8 @@ async function sendOne(item, student, inbox, info) {
     return setState(item, '✗ ' + why, 'bad');
   }
 
-  setState(item, `Sending (${sizeText(file.size)})…`);
+  setState(item, '');
+  startTimer(item, `Sending (${sizeText(file.size)})…`);
   setProgress(item, undefined);
   let r;
   try {
@@ -383,6 +420,7 @@ async function sendOne(item, student, inbox, info) {
   } catch {
     r = { ok: false, error: 'network' };
   }
+  stopTimer(item);
   setProgress(item, null);
   if (r.ok) { item.state = 'sent'; return setState(item, '✓ Sent to your teacher', 'ok'); }
   if (r.error === 'refused') { item.state = 'refused'; return setState(item, '✗ ' + (r.reason || 'Your teacher’s inbox didn’t take this file.'), 'bad'); }
