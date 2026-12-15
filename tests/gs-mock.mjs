@@ -121,6 +121,8 @@ export class FakeGoogle {
         const remove = (u.searchParams.get('removeParents') || '').split(',').filter(Boolean);
         f.parents = f.parents.filter(p => !remove.includes(p));
         if (add) f.parents.push(add);
+        const meta = o.payload ? JSON.parse(o.payload) : {};
+        if (meta.name) f.name = meta.name;
         return reply(200, { id: f.id, parents: f.parents });
       }
     }

@@ -12,8 +12,8 @@
 // each file again and says if it's refused, and why.
 
 import { decodeTeacher, isExpired, teacherCodeFrom } from './links.js';
-import { joinInbox, readMemberships, saveMembership, postJson, inboxError, SETTINGS_KEY } from './inbox.js';
-import { deviceId } from './classes.js';
+import { joinInbox, saveMembership, postJson, inboxError, SETTINGS_KEY } from './inbox.js';
+import { deviceId, classesIn, classKey, refreshMemberships } from './classes.js';
 import { planFile, tidyName, sizeText, inboxesIn, extOf, tooBigMessage } from './drop-files.js';
 import { photoToJpeg } from './photo.js';
 import { shrinkVideo, ShrinkError } from './video-shrink.js';
@@ -100,13 +100,21 @@ $('#yes').addEventListener('click', connect);
 $('#no').addEventListener('click', () => { joining = null; show('v-connect'); });
 $('#reconnect').addEventListener('click', () => { connectMessage(''); show('v-connect'); });
 
-// ── Which inbox, and what it takes ─────────────────────
+// ── Which class, and what its inbox takes ──────────────
 
-const infoCache = new Map(); // url → {at, info}
-let inboxes = [];
+const infoCache = new Map(); // inbox url → {at, info}
+let classes = [];            // [{url, secret, id, name, from}] from the iPad's memberships
+let chosen = '';             // the class chosen while File drop is open (kept for the next person)
 
-function currentInbox() {
-  return inboxes[Number($('#inbox').value) || 0] || inboxes[0] || null;
+function readSettings() {
+  try { return JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch { return {}; }
+}
+function writeSettings(changes) {
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...readSettings(), ...changes })); } catch { /* storage blocked */ }
+}
+
+function currentClass() {
+  return classes.find(c => classKey(c) === $('#class').value) || null;
 }
 
 /** The inbox's drop-info: {ok, info} or {ok: false, error}. Asked again after a minute. */
@@ -123,16 +131,20 @@ async function dropInfo(inbox, force = false) {
 
 /** The teacher disconnected every iPad: forget this inbox's connection. */
 function markStale(url) {
-  try {
-    const s = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {};
-    (s.memberships || []).forEach(m => { if (m.url === url) m.stale = true; });
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(s));
-  } catch { /* storage blocked */ }
+  const s = readSettings();
+  (s.memberships || []).forEach(m => { if (m.url === url) m.stale = true; });
+  writeSettings({ memberships: s.memberships || [] });
 }
 
 function problemFor(error) {
   if (error === 'bad-request') return 'Your teacher’s Classroom Inbox needs a quick update before it can take files. Tell your teacher.';
+  if (error === 'no-class') return 'Your class isn’t on your teacher’s list any more. Choose your class again.';
   return inboxError(error);
+}
+
+function problem(text) {
+  $('#problem-msg').textContent = text;
+  show('v-problem');
 }
 
 const KIND_LINES = {
@@ -154,41 +166,57 @@ function showWhatGoes(info) {
   });
 }
 
+/** Fill "Your class" from the iPad's memberships, asking each inbox for its current classes first. */
 async function start() {
-  inboxes = inboxesIn(readMemberships());
-  if (!inboxes.length) { show('v-connect'); return; }
-  const pick = $('#inbox');
-  pick.innerHTML = '';
-  inboxes.forEach((x, i) => {
-    const o = document.createElement('option');
-    o.value = String(i);
-    o.textContent = x.labels.join(', ');
-    pick.append(o);
-  });
-  $('#inbox-pick').hidden = inboxes.length < 2;
-  await checkInbox();
-}
-
-async function checkInbox() {
-  const inbox = currentInbox();
+  let settings = readSettings();
+  if (!inboxesIn(settings.memberships).length) { show('v-connect'); return; }
   $('#working-msg').textContent = 'Checking your teacher’s inbox…';
   show('v-working');
-  const r = await dropInfo(inbox, true);
+  const changes = await refreshMemberships(settings, postJson, { force: true }).catch(() => null);
+  if (changes) { writeSettings(changes); settings = readSettings(); }
+  const live = inboxesIn(settings.memberships);
+  if (!live.length) {
+    connectMessage('This iPad has been disconnected from your teacher’s inbox. Scan a new class QR code.');
+    show('v-connect');
+    return;
+  }
+  const r = await dropInfo(live[0], true);
   if (!r.ok) {
     if (r.error === 'wrong-code') {
-      markStale(inbox.url);
+      markStale(live[0].url);
       connectMessage('This iPad has been disconnected from your teacher’s inbox. Scan a new class QR code.');
       return start();
     }
-    $('#problem-msg').textContent = problemFor(r.error);
-    show('v-problem');
-    return;
+    return problem(problemFor(r.error));
   }
+  classes = classesIn(settings).sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
+  if (!classes.length) return problem('Your teacher hasn’t added any classes yet. Tell your teacher.');
+  const pick = $('#class');
+  pick.innerHTML = '';
+  const none = document.createElement('option');
+  none.value = '';
+  none.textContent = 'Choose your class';
+  pick.append(none);
+  classes.forEach(c => {
+    const o = document.createElement('option');
+    o.value = classKey(c);
+    o.textContent = c.name;
+    pick.append(o);
+  });
+  pick.value = classes.length === 1 ? classKey(classes[0]) : classes.some(c => classKey(c) === chosen) ? chosen : '';
   showWhatGoes(r.info);
   show('v-send');
 }
+
 $('#problem-retry').addEventListener('click', () => start());
-$('#inbox').addEventListener('change', () => checkInbox());
+$('#class').addEventListener('change', async () => {
+  chosen = $('#class').value;
+  classMessage('');
+  const cls = currentClass();
+  if (!cls) return;
+  const r = await dropInfo(cls);
+  if (r.ok) showWhatGoes(r.info);
+});
 
 // ── Picking and sending files ──────────────────────────
 
@@ -198,6 +226,11 @@ let busy = false;
 function nameMessage(text) {
   $('#name-msg').textContent = text;
   $('#name-msg').hidden = !text;
+}
+
+function classMessage(text) {
+  $('#class-msg').textContent = text;
+  $('#class-msg').hidden = !text;
 }
 
 function setState(item, text, cls = '') {
@@ -297,6 +330,7 @@ async function keepAwake(on) {
 }
 
 /** Get one file ready and send it. Sets item.state. */
+/** inbox = the chosen class: {url, secret, id, name}. */
 async function sendOne(item, student, inbox, info) {
   item.state = 'working';
   setButton(item, null);
@@ -342,7 +376,7 @@ async function sendOne(item, student, inbox, info) {
   let r;
   try {
     r = await postJson(inbox.url, {
-      action: 'submit', tool: 'file-drop', secret: inbox.secret, student,
+      action: 'submit', tool: 'file-drop', secret: inbox.secret, student, classId: inbox.id, className: inbox.name,
       file: { name: file.name, base64: await base64Of(file) },
       device: deviceId(), sentAt: new Date().toISOString(), ...extra,
     });
@@ -353,6 +387,7 @@ async function sendOne(item, student, inbox, info) {
   if (r.ok) { item.state = 'sent'; return setState(item, '✓ Sent to your teacher', 'ok'); }
   if (r.error === 'refused') { item.state = 'refused'; return setState(item, '✗ ' + (r.reason || 'Your teacher’s inbox didn’t take this file.'), 'bad'); }
   if (r.error === 'wrong-code') markStale(inbox.url);
+  if (r.error === 'no-class') item.noClass = true; // the class list is fetched again after this batch
   item.state = 'failed';
   setState(item, '✗ ' + problemFor(r.error), 'bad');
   setButton(item, 'Try again', () => {
@@ -374,7 +409,13 @@ $('#send-form').addEventListener('submit', async e => {
   }
   nameMessage('');
   $('#student').value = student;
-  const inbox = currentInbox();
+  const inbox = currentClass();
+  if (!inbox) {
+    classMessage('Choose your class, so your work goes to the right teacher.');
+    $('#class').focus();
+    return;
+  }
+  classMessage('');
   busy = true;
   refreshButtons();
   $('#send-msg').textContent = 'Sending…';
@@ -390,6 +431,7 @@ $('#send-form').addEventListener('submit', async e => {
     await sendOne(item, student, inbox, r.info);
   }
   busy = false;
+  if (items.some(i => i.noClass)) { items.forEach(i => { delete i.noClass; }); start(); }
   const sent = items.filter(i => i.state === 'sent').length;
   const notSent = items.length - sent;
   $('#send-msg').textContent = !notSent ? (sent === 1 ? 'Done! Your file was sent.' : `Done! All ${sent} files were sent.`)

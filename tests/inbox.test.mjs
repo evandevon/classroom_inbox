@@ -301,7 +301,7 @@ test('work goes to the class’s group: its own folder and spreadsheets inside C
   const home = toolsTab(env).text().slice(FIRST - 1);
   assert.deepEqual(home.map(r => [r[0], r[1], r[4]]), [
     ['(no group)', 'PagePal', 0], ['(no group)', 'Word Helper', 0], ['(no group)', 'File drop', 0],
-    ['2027', 'PagePal', 0], ['2027', 'Word Helper', 1]], 'File drop has no classes, so groups don’t get one');
+    ['2027', 'PagePal', 0], ['2027', 'Word Helper', 1], ['2027', 'File drop', 0]]);
   // Moving the class to another group sends new work there; renaming keeps its ID.
   const tab = classesTab(env);
   tab.put(FIRST + 1, 2, '2028'); tab.put(FIRST + 1, 1, '5/6 Lee'); fresh(env);
@@ -907,30 +907,53 @@ const DOCX = zip(['[Content_Types].xml', '_rels/.rels', 'word/document.xml']);
 const MP4 = Buffer.from([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0, 0, 0, 0]).toString('base64');
 
 const drop = (env, name, base64, extra = {}) =>
-  env.post({ action: 'submit', tool: 'file-drop', secret: key(env), student: 'Mia S', file: { name, base64 }, device: 'ipad-test-1234', ...extra });
-const dropSheet = env => rowsOf(env, 'FD_SHEET_ID');
+  env.post({ action: 'submit', tool: 'file-drop', secret: key(env), student: 'Mia S', classId: ids(env)['3/4K'], file: { name, base64 }, device: 'ipad-test-1234', ...extra });
+const dropSheet = env => rowsOf(env, 'FD2_SHEET_ID');
 
-test('File drop: no class needed; files go to File drops › date, with a row', () => {
-  const env = ready();
+test('File drop: files go to the class the student chose: File drops › Class › date, with a row', () => {
+  const env = ready([['3/4K'], ['5/6M', '2027']]);
   const res = drop(env, 'My photo.jpg', JPEG, { convertedFrom: 'HEIC' });
   assert.deepEqual(res, { ok: true, kind: 'picture' });
   const file = [...env.google.files.values()].find(f => f.name.endsWith('.jpg'));
   assert.match(file.name, /^Mia S – My photo – \d{4}-\d\d-\d\d \d{4}\.jpg$/);
   const day = env.google.files.get(file.parents[0]);
   assert.match(day.name, /^\d{4}-\d\d-\d\d$/);
-  assert.deepEqual(day.parents, [env.store.get('FD_FOLDER_ID')]);
+  const cls = env.google.files.get(day.parents[0]);
+  assert.equal(cls.name, '3-4K', 'a folder for the class (/ can’t be in a folder name)');
+  assert.deepEqual(cls.parents, [env.store.get('FD_FOLDER_ID')]);
   const top = env.google.files.get(env.store.get('FD_FOLDER_ID'));
   assert.equal(top.name, 'File drops');
   assert.deepEqual(top.parents, [env.store.get('TOP_FOLDER_ID')]);
   const rows = dropSheet(env);
-  assert.deepEqual(rows[0], ['Received', 'Student', 'File name', 'Kind', 'Size (MB)', 'File', 'Notes']);
-  assert.deepEqual(rows[1].slice(1, 6), ['Mia S', 'My photo.jpg', 'Picture', 0, 'Open file']);
-  assert.equal(rows[1][6], 'Changed to JPG on the iPad (was .heic).');
-  // Same day, same folder.
+  assert.deepEqual(rows[0], ['Received', 'Student', 'Class', 'File name', 'Kind', 'Size (MB)', 'File', 'Notes']);
+  assert.deepEqual(rows[1].slice(1, 7), ['Mia S', '3/4K', 'My photo.jpg', 'Picture', 0, 'Open file']);
+  assert.equal(rows[1][7], 'Changed to JPG on the iPad (was .heic).');
+  // Same class and day: same folder.
   assert.equal(drop(env, 'Story.docx', DOCX).ok, true);
   const docx = [...env.google.files.values()].find(f => f.name.endsWith('.docx'));
   assert.equal(docx.parents[0], day.id);
-  assert.equal(toolsTab(env).text().slice(FIRST - 1).find(r => r[1] === 'File drop')[4], 2);
+  assert.equal(toolsTab(env).text().slice(FIRST - 1).find(r => r[0] === '(no group)' && r[1] === 'File drop')[4], 2);
+  // A class in a group: that group's File drops.
+  assert.equal(drop(env, 'Art.pdf', PDF, { classId: ids(env)['5/6M'] }).ok, true);
+  const art = [...env.google.files.values()].find(f => f.name.endsWith('Art – ' + f.name.split(' – ')[2]) && f.name.includes('Art'));
+  const groupDrops = env.google.files.get(env.google.files.get(env.google.files.get(art.parents[0]).parents[0]).parents[0]);
+  assert.equal(groupDrops.name, 'File drops');
+  assert.notEqual(groupDrops.id, top.id);
+  assert.equal(dropSheet(env).length, 3, 'the group’s row is in its own spreadsheet');
+  assert.deepEqual(drop(env, 'x.pdf', PDF, { classId: 'nope' }), { ok: false, error: 'no-class' });
+});
+
+test('File drop: the spreadsheet from before classes is renamed and kept; a new one has the Class column', () => {
+  const env = ready();
+  const oldId = env.run('createFile_("File drops", "application/vnd.google-apps.spreadsheet", PropertiesService.getScriptProperties().getProperty("FD_FOLDER_ID"))');
+  env.store.set('FD_SHEET_ID', oldId); env.store.set('FD_SHEET_TAB', '0');
+  assert.equal(drop(env, 'a.pdf', PDF).ok, true);
+  assert.equal(env.google.files.get(oldId).name, 'File drops (before classes)');
+  assert.equal(env.store.get('FD_SHEET_ID'), undefined);
+  assert.equal(dropSheet(env)[0][2], 'Class');
+  env.store.set('FD_SHEET_ID', oldId);
+  env.setup();
+  assert.equal(env.store.get('FD_SHEET_ID'), undefined, 'setup does it too');
 });
 
 test('File drop: each allowed kind is checked by its contents', () => {
@@ -1016,7 +1039,8 @@ test('File drop: existing iPads and class codes keep working; limits, pause and 
   env.setup();
   assert.equal(key(env), k, 'Set up or update keeps the sending key, so joined iPads keep working');
   assert.deepEqual(drop(env, 'a.pdf', PDF, { secret: 'x'.repeat(24) }), { ok: false, error: 'wrong-code' });
-  assert.deepEqual(env.post({ action: 'submit', tool: 'file-drop', secret: k, student: 'A' }), { ok: false, error: 'bad-request' });
+  assert.deepEqual(env.post({ action: 'submit', tool: 'file-drop', secret: k, student: 'A', file: { name: 'a.pdf', base64: PDF } }), { ok: false, error: 'no-class' });
+  assert.deepEqual(env.post({ action: 'submit', tool: 'file-drop', secret: k, student: 'A', classId: ids(env)['3/4K'] }), { ok: false, error: 'bad-request' });
   assert.equal(send(env).ok, true, 'Word Helper still needs and uses its class');
   const tab = settingsTab(env);
   tab.put(tab.rowOf('Sends per iPad per day'), 2, 2); fresh(env);
@@ -1031,9 +1055,9 @@ test('File drop: existing iPads and class codes keep working; limits, pause and 
 test('File drop: names and text are stored safely', () => {
   const env = ready();
   assert.equal(drop(env, '=HYPERLINK("x").pdf', PDF, { student: '+Bad/Name' }).ok, true);
-  const row = sheetFile(env, 'FD_SHEET_ID').sheets[0].rows[1].values;
+  const row = sheetFile(env, 'FD2_SHEET_ID').sheets[0].rows[1].values;
   assert.ok(row.every(c => !c.userEnteredValue || !('formulaValue' in c.userEnteredValue)));
-  assert.equal(cellText(row[2]).charAt(0), '⁠');
+  assert.equal(cellText(row[3]).charAt(0), '⁠');
   const file = [...env.google.files.values()].find(f => f.name.endsWith('.pdf'));
   assert.ok(!file.name.includes('/'), file.name);
 });
