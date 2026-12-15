@@ -1,0 +1,23 @@
+{
+  "join": "1.0.1",
+  "drop": "1.0.3",
+  "files": [
+    "css/site.css",
+    "js/boot.js",
+    "js/classes.js",
+    "js/config.js",
+    "js/drop-files.js",
+    "js/drop.js",
+    "js/fresh.js",
+    "js/inbox.js",
+    "js/join.js",
+    "js/links.js",
+    "js/photo.js",
+    "js/qr-draw.js",
+    "js/qr-page.js",
+    "js/qr-photo.js",
+    "js/teacher.js",
+    "js/tools.js",
+    "js/video-shrink.js"
+  ]
+}

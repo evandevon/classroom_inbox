@@ -157,6 +157,8 @@ qr/index.html            Draws a class link from the sheet as a printable QR cod
 drop/index.html          File drop: students send files (own Home Screen app: manifest.webmanifest)
 css/site.css
 js/boot.js               "The page didn't start" message
+js/fresh.js              Reloads the join page or File drop once if version.json names a newer version (GitHub Pages lets browsers keep old copies for 10 minutes)
+version.json             The join page's and File drop's current versions, and the files to fetch afresh
 js/config.js             The template sheet's Make-a-copy link
 js/teacher.js            Teacher page logic
 js/join.js               Join page logic

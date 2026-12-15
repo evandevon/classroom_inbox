@@ -276,3 +276,27 @@ test('connected to other classes, or disconnected, or another inbox: still asks'
     await expect(page.getByRole('heading', { name: 'Connect this iPad to Mr Evans 3/4B?' })).toBeVisible();
   }
 });
+
+test('an old copy of the page reloads itself once, fresh, keeping the class link', async ({ page }) => {
+  await standInInbox(page);
+  let served = 0;
+  await page.route('**/version.json*', route => { served++; route.fulfill({ contentType: 'application/json', body: JSON.stringify({ join: '9.9.9', drop: '9.9.9', files: ['css/site.css'] }) }); });
+  const loads = [];
+  page.on('framenavigated', f => { if (f === page.mainFrame()) loads.push(f.url()); });
+  await page.goto(link());
+  await expect(page.getByRole('heading', { name: 'Connect this iPad to Mr Evans 3/4B?' })).toBeVisible();
+  await page.waitForTimeout(1500);
+  const full = loads.filter(u => u.includes('teacher='));
+  expect(full.length).toBe(2); // opened, then reloaded once with the same code
+  expect(served).toBe(2);      // asked again after the reload, and didn't reload a third time
+});
+
+test('an up-to-date page doesn’t reload', async ({ page }) => {
+  await standInInbox(page);
+  const loads = [];
+  page.on('framenavigated', f => { if (f === page.mainFrame()) loads.push(f.url()); });
+  await page.goto(link());
+  await expect(page.getByRole('heading', { name: 'Connect this iPad to Mr Evans 3/4B?' })).toBeVisible();
+  await page.waitForTimeout(1000);
+  expect(loads.filter(u => u.includes('teacher='))).toHaveLength(1);
+});
