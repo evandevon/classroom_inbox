@@ -179,6 +179,7 @@ footer a { color: var(--brand-ink); }
 .btn.danger:hover { background: #fdecea; }
 
 /* File drop */
+.app-version { font-size: 12px; font-weight: 500; opacity: .75; margin-left: 6px; user-select: text; }
 [hidden] { display: none !important; } /* .btn and others set display, which would otherwise beat hidden */
 .visually-hidden { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .file-btn { position: relative; }
