@@ -5,6 +5,7 @@ The “send work to the teacher” system the student tools share. Each teacher'
 **Teacher page (set-up guide):** https://evandevon.github.io/classroom_inbox/ (GitHub Pages: Settings › Pages › Deploy from branch › `main` / root)
 **Class links:** https://evandevon.github.io/classroom_inbox/join/?teacher=CODE
 **QR pictures:** https://evandevon.github.io/classroom_inbox/qr/#&lt;class link&gt; (the sheet's “Show QR code” links)
+**File drop (students):** https://evandevon.github.io/classroom_inbox/drop/
 
 Plain HTML, CSS and JS modules. No build step. IT admins: start with the [security overview](#security-overview-for-it-admins).
 
@@ -14,10 +15,13 @@ Plain HTML, CSS and JS modules. No build step. IT admins: start with the [securi
 | --- | --- | --- |
 | [PagePal](https://github.com/evandevon/PagePal) | `tool: 'pagepal'` (or no tool, from older PagePal) | `Classroom Inbox › PagePal submissions` (spreadsheet), PDFs in `› Class › Worksheet` |
 | [Word Helper](https://github.com/evandevon/Word_Helper) | `tool: 'word-helper'` | `Classroom Inbox › Word Helper submissions` (spreadsheet), PDFs in `› Class` |
+| [File drop](https://evandevon.github.io/classroom_inbox/drop/) (in this repo, `drop/`) | `tool: 'file-drop'`, no class | `Classroom Inbox › File drops` (spreadsheet), files in `› Date` |
+
+**File drop.** A small web app for sending any allowed file to the teacher with no sign-in and no class: the student types their name (each time), chooses files, and taps Send. Every picture is turned into a JPEG on the iPad (which also drops hidden details such as where a photo was taken), a video over the teacher's limit is shrunk on the iPad to an H.264 MP4 that fits (WebCodecs, through [Mediabunny](https://mediabunny.dev); iPadOS 17 or later), and everything else is sent as it is. The inbox checks each file again and replies with a reason the student sees if it's refused. The teacher sets the biggest file of each kind (pictures, documents, audio, videos, projects; 0 = not taken) in the sheet's **Settings** tab, up to 25 MB a file. An iPad connects with **any existing class QR code**: in Safari it's already connected if it joined for PagePal or Word Helper; added to the Home Screen it keeps its own storage, so it's connected once there with **Scan class QR code** (a photo of the code) or by pasting the class link.
 
 **Classes and groups.** The teacher lists classes in the sheet's **Classes** tab, each with an optional **group**. Each group gets its own spreadsheets and folder inside Classroom Inbox (classes with no group use the main ones), so work can be kept apart, for example by year or for a colleague's classes. Groups are invisible to students: they only ever see class names.
 
-**Shared iPads.** A class code can cover **all classes**, **one group**, or **one class**. Joining adds a *membership* to the device instead of replacing what it had, so one iPad set can serve many classes; students choose their class when they send. Before sending, the tools ask the inbox for the membership's current class list, so classes the teacher adds, renames or removes in the sheet appear or go by themselves. It all lives in `localStorage['pagepal.settings']`, shared by the join page, PagePal and Word Helper (same website): `memberships` is `[{url, secret, scope, label, classes: [{id, name}], checked}, …]` (`secret` is the sending key; `scope` is `all`, `group:<name>` or `class:<id>`), `lastClass` is the class used last, and `deviceId` is the browser's random ID. The same `js/classes.js` is used in each tool (Word Helper has a copy of its logic in `wh.js`). Memberships are removed in PagePal or Word Helper Settings.
+**Shared iPads.** A class code can cover **all classes**, **one group**, or **one class**. Joining adds a *membership* to the device instead of replacing what it had, so one iPad set can serve many classes; students choose their class when they send. Before sending, the tools ask the inbox for the membership's current class list, so classes the teacher adds, renames or removes in the sheet appear or go by themselves. It all lives in `localStorage['pagepal.settings']`, shared by the join page, PagePal and Word Helper (same website): `memberships` is `[{url, secret, scope, label, classes: [{id, name}], checked}, …]` (`secret` is the sending key; `scope` is `all`, `group:<name>` or `class:<id>`), `lastClass` is the class used last, and `deviceId` is the browser's random ID. The same `js/classes.js` is used in each tool (Word Helper has a copy of its logic in `wh.js`). Memberships are removed in PagePal or Word Helper Settings. File drop uses the same memberships but ignores their classes: it sends to the inbox (one per web address).
 
 **Adding a tool:** add one entry to `TOOLS` in `apps-script/Classroom-Inbox.gs` (folder, headings, how a submission becomes a row) and one to `KNOWN_TOOLS` in `js/tools.js` (name, address, icon). The tool sends `{action: 'submit', tool: '<key>', secret, classId, student, device, …}` and reads its classes from `localStorage['pagepal.settings']`.
 
@@ -29,7 +33,7 @@ A plain account of what Classroom Inbox and its student tools (PagePal, Word Hel
 
 ### What it is
 
-- **Three static websites** on GitHub Pages, all at `https://evandevon.github.io`: PagePal (worksheets), Word Helper (writing), and Classroom Inbox (the set-up guide, the join page students open from a class QR code, and the page that draws class QR codes). They're plain HTML and JavaScript files with no server code, no build step, no accounts, no advertising, no analytics or tracking, no cookies, and no AI services. Third-party libraries are copied into the repositories, not loaded from other sites ([PagePal's list, with versions and licences](https://github.com/evandevon/PagePal/blob/main/lib/README.md)).
+- **Three static websites** on GitHub Pages, all at `https://evandevon.github.io`: PagePal (worksheets), Word Helper (writing), and Classroom Inbox (the set-up guide, the join page students open from a class QR code, the page that draws class QR codes, and File drop, for sending files). They're plain HTML and JavaScript files with no server code, no build step, no accounts, no advertising, no analytics or tracking, no cookies, and no AI services. Third-party libraries are copied into the repositories, not loaded from other sites ([PagePal's list, with versions and licences](https://github.com/evandevon/PagePal/blob/main/lib/README.md)).
 - **One inbox per teacher:** a Google Apps Script (`apps-script/Classroom-Inbox.gs`) attached to a Google Sheet in the teacher's own Google account, deployed as a web app that runs as the teacher. In a Department school that is the teacher's `@education.nsw.gov.au` Google Workspace account. There is no central server, and the developer never receives student data.
 
 ### What information is involved, and where it goes
@@ -40,8 +44,9 @@ A plain account of what Classroom Inbox and its student tools (PagePal, Word Hel
 | The list of classes this iPad has joined, with the sending key | The iPad's browser | Used only to send to that inbox |
 | A random ID for the iPad's browser (e.g. `ipad-3f2a…`) | The iPad's browser | Sent with each submission, used only to count sends per iPad per day; the inbox keeps it in a daily counter that resets each day, and never writes it to a spreadsheet |
 | A submission: name, class, worksheet, answers or writing, stats (time working, words typed/spoken/suggested, words listened to or looked up), and a PDF of the page | The teacher's Google Drive: one spreadsheet per tool, PDFs in folders by class | Only the teacher's own inbox (their Apps Script) |
+| A File drop: the name typed, the file and its original name and size | The teacher's Google Drive: the File drops spreadsheet, files in a folder per day | Only the teacher's own inbox. Nothing is kept on the iPad after sending |
 
-Speech, reading and display happen **on the iPad**: reading words aloud (speech synthesis), reading text from photos (Tesseract, on-device), showing PDFs and Word documents, and reading QR codes.
+Speech, reading, display, turning photos into JPEGs and shrinking videos happen **on the iPad**: reading words aloud (speech synthesis), reading text from photos (Tesseract, on-device), showing PDFs and Word documents, and reading QR codes.
 
 ### Outside services the tools contact
 
@@ -67,6 +72,7 @@ Speech, reading and display happen **on the iPad**: reading words aloud (speech 
 - **Narrow Google permissions** (`appsscript.json`): `spreadsheets.currentonly` (its own sheet only), `drive.file` (only files and folders it creates), and `script.container.ui` (its menu and messages in its own sheet). It has no permission to connect to anything outside Google (no `script.external_request`): it reaches Drive and Sheets through Apps Script's built-in Drive and Sheets API services. It cannot open the teacher's other files, email, or calendar.
 - **Nothing can be read back** through the web address. It answers “am I working, which version”, and devices with the sending key can get the names of the classes their code covers. Students can send, never read work.
 - **Incoming files are checked by their contents**, not their names: JPEG, PNG or PDF only (MP3/M4A/WAV for a future recording tool), 5 MB at most. Anything else is refused and noted.
+- **File drop takes only a fixed list of file types**, each checked by its contents: JPEG pictures; PDF, Word, Excel, PowerPoint (not the macro versions), Pages, Keynote, Numbers, RTF, text and CSV; MP3, M4A and WAV; MP4 and MOV; Scratch, mBlock, STL, 3MF and OBJ. Programs, scripts, web pages, SVG, zip files and older Office formats are refused. Zip-based files (Word, Scratch, Pages…) are opened far enough to list what's inside, and refused if anything inside is a program, script, web page, archive or macro (`vbaProject.bin`). Sizes per kind are set in the Settings tab, never more than 25 MB a file; refused files leave no file and no row.
 - **No formulas in the spreadsheets.** All text is written as text through the Sheets API, and text that starts like a formula gets an invisible character so it stays text if downloaded as CSV. Links in the sheets point only to Drive files the script made, or to the Classroom Inbox join and QR pages.
 - **Content Security Policy** on every page: only each site's own scripts can run (no inline scripts or handlers), and each site can only connect where listed above. PagePal allows WebAssembly (for on-device text reading) and connections to any `https:` address (so worksheets can be opened from any web link). Inline styles are allowed (layout only). Pages send no referrer information.
 - **Shared iPads:** worksheets stay on the device until deleted. Students can delete one (trash can), and **Settings › Clear old worksheets** removes them all, naming any not yet sent first.
@@ -98,6 +104,8 @@ From the **Classroom Inbox** menu in the sheet, or the sheet's tabs:
 - **The inbox web address accepts requests from anyone on the internet.** That's what lets iPads send without students signing in. Protection comes from the keys, join codes and limits above, not from network restrictions. Apps Script doesn't reveal the caller's IP address, so requests can't be limited to the school network.
 - **Devices are not individually identified.** The sending key is shared by every device that joined; a technically capable person could copy it from a device's browser storage and send work to any of the teacher's classes, or list their class names (but not read work). The class a code covers decides what a device is offered, not what it is allowed. Disconnect every iPad replaces the key.
 - **Students are not authenticated.** The name on a submission is whatever the student typed.
+- **File drop accepts real documents, and documents can carry risks of their own** (for example a link inside a PDF, or an object embedded in a Word file). The checks keep out programs, scripts, macros and archives; they aren't a virus scanner. Open files in Google Drive's viewer, which also scans files for known malware, rather than downloading them.
+- **Big files depend on Google's limits.** One request to an Apps Script carries about 50 MB at most, so File drop stops at 25 MB a file. Test the biggest size you plan to allow on your own inbox; if big files fail, lower the limit in the Settings tab (or `MAX_DROP_MB` in the script).
 - **It depends on the Department's Google settings.** If Apps Script, or web apps that allow anonymous access, are switched off for the teacher's account, the inbox stops receiving work. No data is lost.
 - **Setup shows Google's “unverified app” warning,** because each teacher's script is their own copy and isn't published through Google's verification. Admins can mark the script as trusted in the Google Admin console (API controls) instead.
 - **The code is hosted on the maintainer's GitHub account.** Whoever controls those repositories controls what runs on student devices. Every change is public in the repository history. The account should use two-factor sign-in, and `main` can be protected so changes go through a review. Moving the repositories to a school- or Department-controlled organisation would remove this dependency.
@@ -121,7 +129,7 @@ From the **Classroom Inbox** menu in the sheet, or the sheet's tabs:
   - **Start here**: what everything is, the set-up steps, what to do if something goes wrong.
   - **Classes**: Class, Group, Class ID (made by the script; kept when a class is renamed), Notes (e.g. two classes with the same name in a group).
   - **Class codes**: the teacher types Joins to (a drop-down of All classes, each group, each class), Joins for (1 day to 1 term, or Forever) and iPad limit, then **Classroom Inbox › Make class codes** fills in Status, Code, a **Show QR code** link, the class link, Made, Expires and iPads joined. Tick Cancel, or delete the row, to stop a code.
-  - **Settings**: Inbox On/Paused, the three daily limits (read at most once a minute), and the web app address (filled in on deploying; the script also asks for it if Google gives it the test address).
+  - **Settings**: Inbox On/Paused, the three daily limits (read at most once a minute), the web app address (filled in on deploying; the script also asks for it if Google gives it the test address), then File drop's size for each kind in MB (pictures, documents, audio, videos, projects; 0 = not taken; at most `MAX_DROP_MB`, 25). The File drop rows come after the address so a sheet set up before update 5 keeps every row in place; until Set up or update runs, the default sizes apply.
   - **Tools**: a row per group and tool, with links and counts.
   - The **Classroom Inbox** menu: Make class codes, Show status, Pause inbox, Resume inbox, Cancel all class codes, Disconnect every iPad, Set up or update.
 - **Permissions:** `spreadsheets.currentonly`, `drive.file`, `script.container.ui`. Other spreadsheets and folders are handled through the Drive (v3) and Sheets (v4) advanced services, which `drive.file` allows for files the script created; no `UrlFetchApp`, so no external-request permission. Name the Apps Script project "Classroom Inbox" so Google's consent screen shows that name. Folders are remembered by ID, so the teacher can rename or move the Classroom Inbox folder.
@@ -129,10 +137,13 @@ From the **Classroom Inbox** menu in the sheet, or the sheet's tabs:
   - `{action:'join', join}` → `{ok, key, scope, label, classes: [{id, name}]}`
   - `{action:'classes', secret, scope}` → `{ok, scope, label, classes}`
   - `{action:'submit', tool, secret, classId, student, device, …}` → `{ok, warnings}`. The class name and group come from the Classes tab, by ID.
+  - `{action:'drop-info', secret}` → `{ok, maxMb, kinds: {picture: {mb, types}, document, audio, video, project}}`: what File drop may send. An inbox before update 5 answers `bad-request`, and File drop says the inbox needs updating.
+  - `{action:'submit', tool:'file-drop', secret, student, file: {name, base64}, device, shrunkFrom?, convertedFrom?}` → `{ok, kind}`, or `{ok:false, error:'refused', reason}` with a sentence for the student.
   - `GET` → `{ok, app:'PagePal Inbox', name:'Classroom Inbox', version, tools, paused}`. `app` stays `PagePal Inbox` because Word Helper checks it.
-- **Errors:** `wrong-code`, `expired-join`, `code-full`, `no-class`, `limit`, `paused`, `busy`, `too-big`, `bad-request`, `bad-reply`, `server`, `network`.
+- **Errors:** `refused` (File drop, with a `reason`), `wrong-code`, `expired-join`, `code-full`, `no-class`, `limit`, `paused`, `busy`, `too-big`, `bad-request`, `bad-reply`, `server`, `network`.
 - **Class link:** `?teacher=CODE`, where CODE is base64url JSON `{n, u, j, x}`: what it joins to, the inbox address, the join code, and the expiry (0 = until cancelled). Older links with a key in them (`{n, u, k}`) are treated as expired.
 - **Files:** each tool lists the slots it uses (`files` in `TOOLS`), and each slot takes one kind of file, checked by its first bytes, 5 MB at most: `image` (JPEG or PNG), `pdf`, `audio` (MP3, M4A or WAV; ready for a recording tool).
+- **Upgrading to update 5 (File drop):** paste the new script, run **Set up or update** (it adds the File drop spreadsheet, folder and Settings rows, and keeps the sending key, so joined iPads and existing class codes keep working), then Manage deployments › pencil › New version, so the web address stays the same.
 - **Upgrading:** to version 8, setup makes a new sending key, deletes the teacher key and every old class code (so every iPad joins again), lists the classes from the old codes in the new Classes tab, and keeps the Settings values and the folders and spreadsheets where they were (they become the “no group” ones). From version 4, setup also moves the old tool folders into Classroom Inbox once, copies the old `Submissions` tab rows into the PagePal spreadsheet and renames the tab `PagePal (before v5)`. Progress is saved after every step, so a setup that stops part-way is safe to run again.
 
 ## Files
@@ -141,6 +152,7 @@ From the **Classroom Inbox** menu in the sheet, or the sheet's tabs:
 index.html               Teacher page: set-up guide, checking an inbox, turning off
 join/index.html          Where class QR codes lead: joins this browser to the code's classes
 qr/index.html            Draws a class link from the sheet as a printable QR code
+drop/index.html          File drop: students send files (own Home Screen app: manifest.webmanifest)
 css/site.css
 js/boot.js               "The page didn't start" message
 js/config.js             The template sheet's Make-a-copy link
@@ -152,19 +164,29 @@ js/links.js              Class link encoding/decoding (pure, unit-tested)
 js/inbox.js              Talking to the inbox; reading/saving pagepal.settings
 js/classes.js            The device's memberships and classes (same file in PagePal; logic copied in Word Helper)
 js/tools.js              Known tools (name, address, icon, where work goes)
+js/drop.js               File drop page logic
+js/drop-files.js         File drop's decisions: what each file needs, video sizes (pure, unit-tested)
+js/photo.js              Pictures → JPEG, made smaller to fit
+js/video-shrink.js       Videos → smaller MP4 (WebCodecs, through Mediabunny)
+js/qr-photo.js           Reading a class QR code from a photo
 lib/qrcode.js            qrcode-generator 2.0.4, MIT, © Kazuhiko Arase
+lib/jsQR.js              jsQR 1.4.0, Apache-2.0 (lib/jsQR.LICENSE); same copy as PagePal
+lib/mediabunny.min.mjs   Mediabunny 1.66.5, MPL-2.0 (lib/mediabunny.LICENSE), with lib/mediabunny.worker.js
 icons/
 apps-script/             Classroom-Inbox.gs (version 8) and appsscript.json
 docs/parent-notice.md    Draft collection notice and consent wording for parents
 tests/                   node --test: the script against stand-in Google services; links; classes
-tests/pages/             Playwright: teacher, join and QR pages against a stand-in inbox
+tests/pages/             Playwright: teacher, join, QR and File drop pages against a stand-in inbox
+tests/fixtures/          A short video and a picture for the File drop tests
 ```
 
 ## Tests
 
 ```
 npm install
-npm test                       # script + links + classes (Node 20+)
+npm test                       # script + links + classes + File drop decisions (Node 20+)
 npx playwright install chromium   # once
 npm run test:pages             # or: CHROME_PATH=/usr/bin/google-chrome npm run test:pages
 ```
+
+The video-shrinking test needs a browser that can make H.264 (Google Chrome. Where the browser can't, the test checks the "can't make videos smaller" message instead).

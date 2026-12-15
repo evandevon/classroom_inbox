@@ -11,6 +11,7 @@ const port = Number(process.argv[2]) || 8765;
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.gs': 'text/plain; charset=utf-8',
+  '.mjs': 'text/javascript', '.webmanifest': 'application/manifest+json',
 };
 
 createServer(async (req, res) => {

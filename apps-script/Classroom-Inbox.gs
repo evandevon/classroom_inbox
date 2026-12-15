@@ -1,12 +1,14 @@
 /**
- * Classroom Inbox (version 8, update 4)
- * Receives work that students send from PagePal, Word Helper and other
- * Classroom Inbox tools, into your own Google Drive:
+ * Classroom Inbox (version 8, update 5)
+ * Receives work that students send from PagePal, Word Helper, File drop and
+ * other Classroom Inbox tools, into your own Google Drive:
  *
  *   Classroom Inbox/
  *     PagePal submissions/        ← classes with no group: a spreadsheet,
  *       Class/Worksheet/…pdf        and PDFs by class, then worksheet
  *     Word Helper submissions/
+ *     File drops/                 ← File drop: any allowed file, by date
+ *       2026-12-03/…                (no classes; one spreadsheet)
  *     2027/                       ← a group (from the Classes tab): its own
  *       PagePal submissions/        spreadsheets and folders, kept apart
  *       Word Helper submissions/
@@ -39,6 +41,11 @@
  *     per-minute limits.
  *   - Files must really be JPEG, PNG, PDF, or (for a tool that records) MP3,
  *     M4A or WAV, checked by their contents; 5 MB at most each.
+ *   - File drop takes only the kinds of file listed in DROP_TYPES (no
+ *     programs, scripts, web pages, macros or zip files), each checked by its
+ *     contents, up to the size set for its kind in the Settings tab (never
+ *     more than MAX_DROP_MB). Zip-based files (Word, Scratch…) are refused if
+ *     anything inside them is a program, script or macro.
  *   - The spreadsheets hold no formulas: students' text is stored as text,
  *     and links only point to files this script made, or the Classroom Inbox
  *     website's QR and join pages.
@@ -48,12 +55,16 @@
  */
 
 const VERSION = 8;
-const UPDATE = 4; // small fixes within a version; shown by Show status
+const UPDATE = 5; // small fixes within a version; shown by Show status
 const TOP_FOLDER_NAME = 'Classroom Inbox';
 const OLD_TAB_NAME = 'Submissions';              // PagePal's tab in this sheet, versions 1–4
 const OLD_TAB_RENAME = 'PagePal (before v5)';
 const MAX_FILE_BYTES = 5 * 1024 * 1024;          // a page picture is usually 0.2–0.5 MB
-const MAX_BODY_CHARS = 16 * 1024 * 1024;         // whole request, as text
+// File drop's ceiling for one file, whatever the Settings tab says. Google
+// takes about 50 MB in one request, and a file grows by a third on the way
+// (base64), so 25 MB leaves room. Lower it if big files fail on your inbox.
+const MAX_DROP_MB = 25;
+const MAX_BODY_CHARS = Math.ceil(MAX_DROP_MB * 1024 * 1024 / 3) * 4 + 64 * 1024; // whole request, as text
 const MAX_PER_MINUTE = 60;                       // joins and sends: a class of 30 sending at once is fine
 const MAX_LISTS_PER_MINUTE = 240;                // iPads checking their class list (cheap)
 const MAX_FOREVER_CODES = 20;                    // never-expiring class codes kept at once
@@ -91,6 +102,21 @@ const LIMITS = {
     about: 'Stops one iPad using up the day. Fair use, not a lock: clearing the iPad’s website data resets it.' },
   joinsPerDay:    { label: 'Joins per day', def: 100, max: 2000,
     about: 'iPads joining with a class code.' },
+};
+
+// File drop: the biggest file of each kind, in MB (0 = don't accept that
+// kind). Changed in the Settings tab; never more than MAX_DROP_MB.
+const DROP_KINDS = {
+  picture:  { label: 'File drop: pictures (MB)', def: 10,
+    about: 'Photos and pictures. The File drop app turns every photo into a JPEG (and shrinks it if needed) before sending.' },
+  document: { label: 'File drop: documents (MB)', def: 10,
+    about: 'PDF, Word, Excel, PowerPoint, Pages, Keynote, Numbers, RTF, text and CSV. No files with macros.' },
+  audio:    { label: 'File drop: audio (MB)', def: 10,
+    about: 'MP3, M4A and WAV recordings.' },
+  video:    { label: 'File drop: videos (MB)', def: MAX_DROP_MB,
+    about: 'MP4 and MOV. Videos over this are shrunk on the iPad first, if the iPad can.' },
+  project:  { label: 'File drop: projects (MB)', def: 10,
+    about: 'Scratch (.sb3), mBlock (.mblock) and 3D models (.stl, .3mf, .obj).' },
 };
 
 // ── The tools ──────────────────────────────────────────
@@ -159,7 +185,24 @@ const TOOLS = {
       ];
     },
   },
+  // Any allowed file, no class: File drops › date. Its own path through
+  // dropSubmit_ (it doesn't use slots or subFolders), and only in the main
+  // folders, never a group's.
+  'file-drop': {
+    name: 'File drop',
+    folder: 'File drops',
+    where: 'File drops › Date',
+    noClass: true,
+    folderProp: 'FD_FOLDER_ID', subsProp: 'FD_SUBFOLDERS', sheetProp: 'FD_SHEET_ID', tabProp: 'FD_SHEET_TAB',
+    headers: ['Received', 'Student', 'File name', 'Kind', 'Size (MB)', 'File', 'Notes'],
+    files: [],
+  },
 };
+
+/** The tools a group has: all of them for the main folders, only class-based ones for a group. */
+function toolsFor_(gk) {
+  return Object.keys(TOOLS).filter(function (tool) { return !gk || !TOOLS[tool].noClass; });
+}
 
 function worksheetOf_(d) { return text_(d.worksheet, 100) || 'Worksheet'; }
 
@@ -280,14 +323,14 @@ function setup() {
     forgetClasses_();
     groupsOf_(list).forEach(function (g) {
       if (!g.gk) return;
-      Object.keys(TOOLS).forEach(function (tool) { withLock_(function () { return toolSheet_(g.gk, tool, g.name); }); });
+      toolsFor_(g.gk).forEach(function (tool) { withLock_(function () { return toolSheet_(g.gk, tool, g.name); }); });
     });
     writeCodesTab_();
     writeSettings_();
     if (forgetTestUrl_()) notes.push('The web app address in the Settings tab was the wrong one (Google’s test address), so it has been cleared. Paste the Web app URL from Deploy › Manage deployments there, then make new class codes: codes made before now don’t work.');
     withLock_(syncCodes_);
     setTargetList_(codesTab_(false), targetsFor_(list));
-    groupsWithFiles_().forEach(function (g) { Object.keys(TOOLS).forEach(function (tool) { recount_(g.gk, tool, g.name); }); });
+    groupsWithFiles_().forEach(function (g) { toolsFor_(g.gk).forEach(function (tool) { recount_(g.gk, tool, g.name); }); });
     writeHome_();
     writeStart_();
     orderTabs_();
@@ -549,6 +592,7 @@ function doPost(e) {
     if (settings_().paused) return json_({ ok: false, error: 'paused' });
     if (listing) return json_(classesFor_(data));
     if (data.action === 'join') return json_(withLock_(function () { return join_(data); }));
+    if (data.action === 'drop-info') return json_(dropInfo_(data));
     if (data.action === 'submit' || data.action === undefined) return json_(submit_(data));
     return json_({ ok: false, error: 'bad-request' });
   } catch (err) {
@@ -955,6 +999,7 @@ function submit_(data) {
   const toolName = data.tool === undefined ? 'pagepal' : String(data.tool);
   const t = toolOf_(toolName);
   if (!t) return { ok: false, error: 'bad-request' };
+  if (t.noClass) return dropSubmit_(data, toolName);
   const classId = String(data.classId || '');
   const cls = withLock_(function () { return classes_().filter(function (c) { return c.id === classId; })[0] || null; });
   if (!cls) return { ok: false, error: 'no-class' };
@@ -1007,6 +1052,180 @@ function addRow_(gk, tool, groupName, row) {
     appendCells_(target, [row]);
   }
 }
+
+// ── File drop ──────────────────────────────────────────
+// A student types their name and sends one file; there are no classes. Only
+// the file endings in DROP_TYPES are taken, each checked by its contents, up
+// to the size the Settings tab gives its kind. A refused file gets
+// {ok: false, error: 'refused', reason}: the reason is shown to the student.
+
+const MB = 1024 * 1024;
+const OOXML = '[Content_Types].xml';
+const isAudio_ = function (mime) { return function (b) { return FILE_TYPES[mime].match(b); }; };
+
+const DROP_TYPES = {
+  jpg:     { kind: 'picture', mime: 'image/jpeg', check: function (b) { return FILE_TYPES['image/jpeg'].match(b); } },
+  jpeg:    { kind: 'picture', mime: 'image/jpeg', check: function (b) { return FILE_TYPES['image/jpeg'].match(b); } },
+  pdf:     { kind: 'document', mime: 'application/pdf', check: function (b) { return FILE_TYPES['application/pdf'].match(b); } },
+  docx:    { kind: 'document', mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', zip: [OOXML, 'word/'] },
+  xlsx:    { kind: 'document', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', zip: [OOXML, 'xl/'] },
+  pptx:    { kind: 'document', mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', zip: [OOXML, 'ppt/'] },
+  pages:   { kind: 'document', mime: 'application/vnd.apple.pages', zip: [] },
+  key:     { kind: 'document', mime: 'application/vnd.apple.keynote', zip: [] },
+  numbers: { kind: 'document', mime: 'application/vnd.apple.numbers', zip: [] },
+  rtf:     { kind: 'document', mime: 'application/rtf', check: function (b) { return startsWith_(b, 0, [0x7B, 0x5C, 0x72, 0x74, 0x66]); } }, // {\rtf
+  txt:     { kind: 'document', mime: 'text/plain', check: isText_ },
+  csv:     { kind: 'document', mime: 'text/csv', check: isText_ },
+  mp3:     { kind: 'audio', mime: 'audio/mpeg', check: isAudio_('audio/mpeg') },
+  m4a:     { kind: 'audio', mime: 'audio/mp4', check: isAudio_('audio/mp4') },
+  wav:     { kind: 'audio', mime: 'audio/wav', check: isAudio_('audio/wav') },
+  mp4:     { kind: 'video', mime: 'video/mp4', check: isIsoMedia_ },
+  m4v:     { kind: 'video', mime: 'video/mp4', check: isIsoMedia_ },
+  mov:     { kind: 'video', mime: 'video/quicktime', check: isIsoMedia_ },
+  sb3:     { kind: 'project', mime: 'application/x.scratch.sb3', zip: ['project.json'] },
+  mblock:  { kind: 'project', mime: 'application/octet-stream', zip: [] },
+  stl:     { kind: 'project', mime: 'model/stl', check: isStl_ },
+  '3mf':   { kind: 'project', mime: 'model/3mf', zip: ['3d/'] },
+  obj:     { kind: 'project', mime: 'model/obj', check: isText_ },
+};
+
+const KIND_NAMES = { picture: 'Picture', document: 'Document', audio: 'Audio', video: 'Video', project: 'Project' };
+const KIND_PLURAL = { picture: 'pictures', document: 'documents', audio: 'recordings', video: 'videos', project: 'project files' };
+const KIND_ONE = { picture: 'picture', document: 'document', audio: 'recording', video: 'video', project: 'project file' };
+
+// Inside a zip-based file (Word, Scratch…): never a program, script, web
+// page, macro, or another archive. Office files with macros are refused.
+const ZIP_RISKY = /(\.(exe|dll|com|bat|cmd|scr|cpl|msi|msp|msc|jar|js|jse|mjs|vbs|vbe|wsf|wsh|ps1|psm1|sh|bash|zsh|command|apk|ipa|dmg|pkg|mpkg|deb|rpm|lnk|url|reg|inf|hta|html?|xhtml|svg|php|py|pl|rb|dylib|so|zip|rar|7z|tar|gz)$|\.app\/|vbaproject\.bin$)/i;
+
+/** An iPad with the File drop app asks what it may send. Needs the sending key. */
+function dropInfo_(data) {
+  if (!isSender_(data)) return { ok: false, error: 'wrong-code' };
+  const limits = settings_().drop;
+  const kinds = {};
+  Object.keys(DROP_KINDS).forEach(function (k) {
+    kinds[k] = { mb: limits[k], types: Object.keys(DROP_TYPES).filter(function (ext) { return DROP_TYPES[ext].kind === k; }) };
+  });
+  return { ok: true, maxMb: MAX_DROP_MB, kinds: kinds };
+}
+
+/**
+ * A file from the File drop app: {student, file: {name, base64}, device,
+ * shrunkFrom?, convertedFrom?}. Saved in File drops › date, with a row.
+ */
+function dropSubmit_(data, toolName) {
+  const refuse = function (reason) { return { ok: false, error: 'refused', reason: reason }; };
+  const f = data.file;
+  if (!f || typeof f !== 'object' || typeof f.base64 !== 'string') return { ok: false, error: 'bad-request' };
+  const original = text_(f.name, 120).replace(/[\u0000-\u001f]/g, '') || 'file';
+  const m = original.match(/\.([A-Za-z0-9]{1,8})$/);
+  const ext = m ? m[1].toLowerCase() : '';
+  const type = ext && Object.prototype.hasOwnProperty.call(DROP_TYPES, ext) ? DROP_TYPES[ext] : null;
+  if (!type) {
+    return refuse(ext ? 'Files ending in .' + ext + ' can’t be sent.'
+      : 'That file’s name doesn’t end in a type (like .pdf), so it can’t be sent.');
+  }
+  const limitMb = settings_().drop[type.kind];
+  if (!limitMb) return refuse('Your teacher isn’t taking ' + KIND_PLURAL[type.kind] + ' right now.');
+  const max = limitMb * MB;
+  const tooBig = 'That ' + KIND_ONE[type.kind] + ' is bigger than ' + limitMb + ' MB, the most your teacher takes.';
+  if (f.base64.length > Math.ceil(max / 3) * 4 + 4) return refuse(tooBig);
+  let bytes;
+  try { bytes = Utilities.base64Decode(f.base64); } catch (err) { return refuse('The file was damaged on the way. Try sending it again.'); }
+  if (bytes.length > max) return refuse(tooBig);
+  if (!bytes.length) return refuse('That file is empty.');
+  const problem = dropProblem_(bytes, type, ext);
+  if (problem) return refuse(problem);
+
+  const limited = withLock_(function () { return sendLimit_(data.device); });
+  if (limited) { noteLimit_(limited); return { ok: false, error: 'limit' }; }
+
+  const tz = Session.getScriptTimeZone();
+  const now = new Date();
+  const label = (data.test ? 'TEST ' : '') + (text_(data.student, 80) || 'Unknown');
+  const received = Utilities.formatDate(now, tz, 'yyyy-MM-dd HH:mm');
+  const day = Utilities.formatDate(now, tz, 'yyyy-MM-dd');
+  const stamp = Utilities.formatDate(now, tz, 'yyyy-MM-dd HHmm');
+  const folderId = withLock_(function () { return subFolderId_('', toolName, '', [day]); });
+  const name = [label, original.replace(/\.[^.]*$/, '') || 'file', stamp].map(safeName_).join(' – ') + '.' + ext;
+  const link = driveUpload_(Utilities.newBlob(bytes, type.mime, name), folderId);
+
+  const notes = [];
+  const was = text_(data.convertedFrom, 12).toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (was) notes.push('Changed to ' + ext.toUpperCase() + ' on the iPad (was .' + was + ').');
+  const shrunk = Number(data.shrunkFrom);
+  if (isFinite(shrunk) && shrunk > bytes.length) notes.push('Shrunk on the iPad from ' + mb_(shrunk) + ' MB.');
+  addRow_('', toolName, '', [received, label, original, KIND_NAMES[type.kind], mb_(bytes.length), { link: link, label: 'Open file' }, notes.join(' ')]);
+  try { withLock_(function () { recordArrival_('', toolName, '', received); }); } catch (err) { /* the row is safe; the count can wait */ }
+  return { ok: true, kind: type.kind };
+}
+
+/** Why these bytes aren't a real .ext file, or '' if they are. */
+function dropProblem_(bytes, type, ext) {
+  const fake = 'That file isn’t really a .' + ext + ' file, so it can’t be sent.';
+  if (type.check) return type.check(bytes) ? '' : fake;
+  const names = zipEntries_(bytes);
+  if (!names) return fake;
+  if (names.some(function (n) { return ZIP_RISKY.test(n); })) {
+    return names.some(function (n) { return /vbaproject\.bin$/i.test(n); })
+      ? 'That file has macros in it, so it can’t be sent. Save it without macros and try again.'
+      : 'That file has something risky inside it (like a program), so it can’t be sent.';
+  }
+  const lower = names.map(function (n) { return n.toLowerCase(); });
+  const missing = type.zip.some(function (want) {
+    want = want.toLowerCase();
+    return !lower.some(function (n) { return n === want || n.indexOf(want) === 0; });
+  });
+  return missing ? fake : '';
+}
+
+/** The names inside a zip file (from its central directory), or null if it isn't a sound zip. */
+function zipEntries_(b) {
+  if (!startsWith_(b, 0, [0x50, 0x4B, 0x03, 0x04])) return null;
+  const u8 = function (i) { return b[i] & 0xFF; };
+  const u16 = function (i) { return u8(i) | (u8(i + 1) << 8); };
+  const u32 = function (i) { return u8(i) + u8(i + 1) * 256 + u8(i + 2) * 65536 + u8(i + 3) * 16777216; };
+  let end = -1;
+  for (let i = b.length - 22; i >= 0 && i >= b.length - 22 - 65535; i--) {
+    if (u32(i) === 0x06054B50) { end = i; break; }
+  }
+  if (end < 0) return null;
+  const count = u16(end + 10);
+  let p = u32(end + 16);
+  if (count === 0xFFFF || p === 0xFFFFFFFF || count > 20000) return null; // ZIP64: far bigger than File drop takes
+  const names = [];
+  for (let k = 0; k < count; k++) {
+    if (p + 46 > b.length || u32(p) !== 0x02014B50) return null;
+    const n = u16(p + 28);
+    if (p + 46 + n > b.length) return null;
+    let name = '';
+    for (let j = 0; j < n; j++) name += String.fromCharCode(u8(p + 46 + j));
+    names.push(name);
+    p += 46 + n + u16(p + 30) + u16(p + 32);
+  }
+  return names;
+}
+
+/** Plain text: no zero bytes near the start. */
+function isText_(b) {
+  for (let i = 0; i < Math.min(b.length, 8192); i++) if ((b[i] & 0xFF) === 0) return false;
+  return true;
+}
+
+/** MP4, M4V, MOV: an ISO media box at the start ("ftyp", or an older QuickTime box). */
+function isIsoMedia_(b) {
+  return [[0x66, 0x74, 0x79, 0x70], [0x6D, 0x6F, 0x6F, 0x76], [0x77, 0x69, 0x64, 0x65], [0x6D, 0x64, 0x61, 0x74], [0x66, 0x72, 0x65, 0x65]]
+    .some(function (sig) { return startsWith_(b, 4, sig); });
+}
+
+/** STL: text starting "solid", or binary with exactly 50 bytes per triangle. */
+function isStl_(b) {
+  if (startsWith_(b, 0, [0x73, 0x6F, 0x6C, 0x69, 0x64]) && isText_(b)) return true;
+  if (b.length < 84) return false;
+  const n = (b[80] & 0xFF) + (b[81] & 0xFF) * 256 + (b[82] & 0xFF) * 65536 + (b[83] & 0xFF) * 16777216;
+  return b.length === 84 + 50 * n;
+}
+
+function mb_(bytes) { return Math.round(bytes / MB * 100) / 100; }
 
 // ── Laying out a tab ───────────────────────────────────
 
@@ -1168,6 +1387,9 @@ function syncCodes_() {
 // value falls back to the default, with a note beside it.
 
 const SETTINGS_URL_ROW = FIRST_ROW + 1 + Object.keys(LIMITS).length;
+// File drop's size limits come after the address, so sheets set up before
+// update 5 keep every row where it was (and use the defaults until Set up).
+const SETTINGS_DROP_ROW = SETTINGS_URL_ROW + 1;
 
 function settingsTab_(create) {
   return tabById_('SETTINGS_TAB', SETTINGS_TAB_NAME, create, 3);
@@ -1194,6 +1416,7 @@ function writeSettings_() {
     'Inbox: On receives work. Paused receives nothing and lets no iPad join; students are told your inbox is turned off.',
     'Limits stop a runaway day. When one is reached, students are told to try again tomorrow, and the time appears under “Last reached”.',
     'Web app address: after deploying, copy the Web app URL from Extensions › Apps Script › Deploy › Manage deployments (it ends in /exec) and paste it here.',
+    'File drop: the biggest file of each kind students can send, in MB (at most ' + MAX_DROP_MB + '). 0 means that kind isn’t accepted.',
   ], 5);
   header_(sheet, ['Setting', 'Value', 'About', 'Last reached'], [4]);
   sheet.getRange(FIRST_ROW, 1, 1, 3).setValues([['Inbox', had.paused ? 'Paused' : 'On',
@@ -1205,23 +1428,32 @@ function writeSettings_() {
   });
   sheet.getRange(SETTINGS_URL_ROW, 1, 1, 3).setValues([['Web app address', url,
     'Where class codes send iPads: paste the Web app URL from Deploy › Manage deployments. Ends in /exec.']]);
-  sheet.getRange(FIRST_ROW, 4, SETTINGS_URL_ROW - FIRST_ROW + 1, 1).setBackground(SCRIPT_COLOUR);
+  Object.keys(DROP_KINDS).forEach(function (k, i) {
+    const K = DROP_KINDS[k];
+    const was = had.drop && had.drop[k] !== undefined ? had.drop[k] : K.def;
+    sheet.getRange(SETTINGS_DROP_ROW + i, 1, 1, 3).setValues([[K.label, was, K.about + ' Default ' + K.def + '. 0 = not accepted.']]);
+  });
+  sheet.getRange(FIRST_ROW, 4, SETTINGS_DROP_ROW + Object.keys(DROP_KINDS).length - FIRST_ROW, 1).setBackground(SCRIPT_COLOUR);
   [[1, 200], [2, 140], [3, 520], [4, 130], [5, 300]].forEach(function (w) { sheet.setColumnWidth(w[0], w[1]); });
   forgetSettings_();
 }
 
 /**
- * The current settings: {paused, sendsPerDay, sendsPerDevice, joinsPerDay, problems}.
+ * The current settings: {paused, sendsPerDay, sendsPerDevice, joinsPerDay,
+ * drop: {picture, document, audio, video, project} (MB), problems}.
  * Cached for a minute (fresh = read the tab now).
  */
 function settings_(fresh) {
   const cache = CacheService.getScriptCache();
   if (!fresh) {
     const hit = cache.get('settings');
-    if (hit) { try { return JSON.parse(hit); } catch (err) { /* read again */ } }
+    // (A copy cached by an older update has no File drop sizes: read again.)
+    if (hit) { try { const got = JSON.parse(hit); if (got && got.drop) return got; } catch (err) { /* read again */ } }
   }
   const out = { paused: PropertiesService.getScriptProperties().getProperty('PAUSED') === '1', problems: [] };
   Object.keys(LIMITS).forEach(function (k) { out[k] = LIMITS[k].def; });
+  out.drop = {};
+  Object.keys(DROP_KINDS).forEach(function (k) { out.drop[k] = DROP_KINDS[k].def; });
   const sheet = settingsTab_(false);
   if (sheet && String(sheet.getRange(HEAD_ROW, 1).getValue()) === 'Setting') {
     const vals = sheet.getRange(FIRST_ROW, 2, 4, 1).getValues().map(function (r) { return r[0]; });
@@ -1234,6 +1466,19 @@ function settings_(fresh) {
       else out.problems.push(LIMITS[k].label + ': "' + raw + '" isn\'t a whole number from 0 to ' + LIMITS[k].max + ', so ' + LIMITS[k].def + ' is used.');
       const note = ok ? '' : 'Not a whole number from 0 to ' + LIMITS[k].max + ': using ' + LIMITS[k].def;
       const cell = sheet.getRange(FIRST_ROW + 1 + i, 5);
+      if (String(cell.getValue()) !== note) cell.setValue(note);
+    });
+    const drop = sheet.getRange(SETTINGS_DROP_ROW, 1, Object.keys(DROP_KINDS).length, 2).getValues();
+    Object.keys(DROP_KINDS).forEach(function (k, i) {
+      const K = DROP_KINDS[k];
+      if (String(drop[i][0]).trim() !== K.label) return; // not set up yet: the default
+      const raw = drop[i][1];
+      const n = Number(raw);
+      const ok = raw !== '' && raw !== null && isFinite(n) && n >= 0 && n <= MAX_DROP_MB;
+      if (ok) out.drop[k] = n;
+      else out.problems.push(K.label + ': "' + raw + '" isn\'t a number from 0 to ' + MAX_DROP_MB + ', so ' + K.def + ' is used.');
+      const note = ok ? '' : 'Not a number from 0 to ' + MAX_DROP_MB + ': using ' + K.def;
+      const cell = sheet.getRange(SETTINGS_DROP_ROW + i, 5);
       if (String(cell.getValue()) !== note) cell.setValue(note);
     });
   }
@@ -1283,7 +1528,7 @@ function writeHome_() {
   const counts = counts_();
   let row = FIRST_ROW;
   groupsWithFiles_().forEach(function (g) {
-    Object.keys(TOOLS).forEach(function (tool) {
+    toolsFor_(g.gk).forEach(function (tool) {
       const t = TOOLS[tool];
       const s = toolState_(g.gk, tool);
       const c = counts[g.gk + '|' + tool] || { n: 0, last: '' };
@@ -1349,7 +1594,7 @@ function writeStart_() {
   const url = ready ? inboxUrl_() : '';
   const done = function (yes) { return yes ? '✓ Done. ' : ''; };
   const lines = [
-    ['Classroom Inbox: students’ work from PagePal and Word Helper, saved in your own Google Drive', 'title'],
+    ['Classroom Inbox: students’ work from PagePal, Word Helper and File drop, saved in your own Google Drive', 'title'],
     ['Everything is run from this sheet, using the Classroom Inbox menu (next to Help) and the tabs below. Nothing else can change your inbox.', ''],
     ['', ''],
     ['Setting up (once)', 'h'],
@@ -1363,6 +1608,7 @@ function writeStart_() {
     ['Work arrives in the spreadsheets and folders listed in the Tools tab.', ''],
     ['Add, rename or remove classes in the Classes tab. iPads pick up the change by themselves within a minute.', ''],
     ['Pause the inbox, or change the daily limits, in the Settings tab.', ''],
+    ['File drop: files students send from the File drop app arrive in File drops, in a folder for each day. Choose the biggest file of each kind (or 0 for none) in the Settings tab.', ''],
     ['', ''],
     ['If something goes wrong', 'h'],
     ['A QR code or link has spread too far: tick Cancel beside it in the Class codes tab. iPads that already joined keep working.', ''],
@@ -1409,7 +1655,7 @@ function logStatus_(notes) {
   const counts = counts_();
   groupsWithFiles_().forEach(function (g) {
     lines.push(g.gk ? 'Group: ' + g.name : 'Classes with no group');
-    Object.keys(TOOLS).forEach(function (tool) {
+    toolsFor_(g.gk).forEach(function (tool) {
       const s = toolState_(g.gk, tool);
       const n = (counts[g.gk + '|' + tool] || {}).n || 0;
       lines.push('  ' + TOOLS[tool].name + ' (' + n + ' so far)' + (s.sheet ? ': ' + sheetLink_(s.sheet) : ''));

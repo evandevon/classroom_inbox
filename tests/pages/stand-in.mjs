@@ -20,6 +20,15 @@ export async function standInInbox(page, opts = {}) {
     // join code → {scope, label, expires, used, ipads}
     joins: { join0xxxxxxxxxxx: { scope: 'class:c00000001', label: 'Mr Evans 3/4B', expires: Date.now() + 86400000, used: 0, ipads: 0 }, ...(opts.joins || {}) },
     requests: [],
+    drops: [],      // File drop sends that arrived
+    refuse: '',     // File drop: refuse every file with this reason
+    dropKinds: opts.dropKinds || {
+      picture: { mb: 10, types: ['jpg', 'jpeg'] },
+      document: { mb: 10, types: ['pdf', 'docx', 'xlsx', 'pptx', 'pages', 'key', 'numbers', 'rtf', 'txt', 'csv'] },
+      audio: { mb: 10, types: ['mp3', 'm4a', 'wav'] },
+      video: { mb: 25, types: ['mp4', 'm4v', 'mov'] },
+      project: { mb: 10, types: ['sb3', 'mblock', 'stl', '3mf', 'obj'] },
+    },
     down: false,
     key: KEY,
   };
@@ -50,6 +59,17 @@ export async function standInInbox(page, opts = {}) {
     if (data.action === 'classes') {
       if (data.secret !== state.key) return reply({ ok: false, error: 'wrong-code' });
       return reply({ ok: true, scope: data.scope, label: data.scope === 'all' ? 'All classes' : data.scope, classes: pick(data.scope) });
+    }
+    // File drop (update 5): an inbox without it answers bad-request, like the real one.
+    if (data.action === 'drop-info' && state.tools.includes('file-drop')) {
+      if (data.secret !== state.key) return reply({ ok: false, error: 'wrong-code' });
+      return reply({ ok: true, maxMb: 25, kinds: state.dropKinds });
+    }
+    if (data.action === 'submit' && data.tool === 'file-drop' && state.tools.includes('file-drop')) {
+      if (data.secret !== state.key) return reply({ ok: false, error: 'wrong-code' });
+      state.drops.push(data);
+      if (state.refuse) return reply({ ok: false, error: 'refused', reason: state.refuse });
+      return reply({ ok: true, kind: 'document' });
     }
     return reply({ ok: false, error: 'bad-request' });
   };
