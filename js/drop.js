@@ -136,11 +136,11 @@ function problemFor(error) {
 }
 
 const KIND_LINES = {
-  picture: 'Photos and pictures',
+  picture: 'Photos and pictures (GIF animations too)',
   document: 'Documents: PDF, Word, Excel, PowerPoint, Pages, Keynote, Numbers, text',
   audio: 'Recordings: MP3, M4A, WAV',
-  video: 'Videos: MP4, MOV',
-  project: 'Projects: Scratch, mBlock, 3D models (STL, 3MF, OBJ)',
+  video: 'Videos: MP4, MOV, WebM',
+  project: 'Projects: Scratch, ScratchJr, mBlock, Cutout Animator, Frame by Frame, Procreate, LEGO SPIKE, Minecraft Education, micro:bit, 3D and AR models (STL, 3MF, OBJ, USDZ), zips of pictures',
 };
 
 function showWhatGoes(info) {

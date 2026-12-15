@@ -1,5 +1,5 @@
 /**
- * Classroom Inbox (version 8, update 5)
+ * Classroom Inbox (version 8, update 6)
  * Receives work that students send from PagePal, Word Helper, File drop and
  * other Classroom Inbox tools, into your own Google Drive:
  *
@@ -42,8 +42,9 @@
  *   - Files must really be JPEG, PNG, PDF, or (for a tool that records) MP3,
  *     M4A or WAV, checked by their contents; 5 MB at most each.
  *   - File drop takes only the kinds of file listed in DROP_TYPES (no
- *     programs, scripts, web pages, macros or zip files), each checked by its
- *     contents, up to the size set for its kind in the Settings tab (never
+ *     programs, scripts, web pages or macros; zips only if they hold nothing
+ *     but pictures), each checked by its contents (a .cutz or .smz may hold
+ *     only Cutout Animator's or Frame by Frame's own parts), up to the size set for its kind in the Settings tab (never
  *     more than MAX_DROP_MB). Zip-based files (Word, Scratch…) are refused if
  *     anything inside them is a program, script or macro.
  *   - The spreadsheets hold no formulas: students' text is stored as text,
@@ -55,7 +56,7 @@
  */
 
 const VERSION = 8;
-const UPDATE = 5; // small fixes within a version; shown by Show status
+const UPDATE = 6; // small fixes within a version; shown by Show status
 const TOP_FOLDER_NAME = 'Classroom Inbox';
 const OLD_TAB_NAME = 'Submissions';              // PagePal's tab in this sheet, versions 1–4
 const OLD_TAB_RENAME = 'PagePal (before v5)';
@@ -108,15 +109,15 @@ const LIMITS = {
 // kind). Changed in the Settings tab; never more than MAX_DROP_MB.
 const DROP_KINDS = {
   picture:  { label: 'File drop: pictures (MB)', def: 10,
-    about: 'Photos and pictures. The File drop app turns every photo into a JPEG (and shrinks it if needed) before sending.' },
+    about: 'Photos and pictures. The File drop app turns every photo into a JPEG (and shrinks it if needed) before sending. GIFs (often animations) are sent as they are.' },
   document: { label: 'File drop: documents (MB)', def: 10,
     about: 'PDF, Word, Excel, PowerPoint, Pages, Keynote, Numbers, RTF, text and CSV. No files with macros.' },
   audio:    { label: 'File drop: audio (MB)', def: 10,
     about: 'MP3, M4A and WAV recordings.' },
   video:    { label: 'File drop: videos (MB)', def: MAX_DROP_MB,
-    about: 'MP4 and MOV. Videos over this are shrunk on the iPad first, if the iPad can.' },
+    about: 'MP4, MOV and WebM. Videos over this are shrunk on the iPad first, if the iPad can.' },
   project:  { label: 'File drop: projects (MB)', def: 10,
-    about: 'Scratch (.sb3), mBlock (.mblock) and 3D models (.stl, .3mf, .obj).' },
+    about: 'Scratch, ScratchJr, mBlock, Cutout Animator (.cutz), Frame by Frame (.smz), Procreate, LEGO SPIKE, Minecraft Education worlds, micro:bit (.hex), 3D and AR models (.stl, .3mf, .obj, .usdz), and zips of pictures only (image sequences).' },
 };
 
 // ── The tools ──────────────────────────────────────────
@@ -1066,6 +1067,8 @@ const isAudio_ = function (mime) { return function (b) { return FILE_TYPES[mime]
 const DROP_TYPES = {
   jpg:     { kind: 'picture', mime: 'image/jpeg', check: function (b) { return FILE_TYPES['image/jpeg'].match(b); } },
   jpeg:    { kind: 'picture', mime: 'image/jpeg', check: function (b) { return FILE_TYPES['image/jpeg'].match(b); } },
+  // GIFs are sent as they are (they're often animations, e.g. from Frame by Frame).
+  gif:     { kind: 'picture', mime: 'image/gif', check: function (b) { return startsWith_(b, 0, [0x47, 0x49, 0x46, 0x38]); } }, // GIF8
   pdf:     { kind: 'document', mime: 'application/pdf', check: function (b) { return FILE_TYPES['application/pdf'].match(b); } },
   docx:    { kind: 'document', mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', zip: [OOXML, 'word/'] },
   xlsx:    { kind: 'document', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', zip: [OOXML, 'xl/'] },
@@ -1082,8 +1085,33 @@ const DROP_TYPES = {
   mp4:     { kind: 'video', mime: 'video/mp4', check: isIsoMedia_ },
   m4v:     { kind: 'video', mime: 'video/mp4', check: isIsoMedia_ },
   mov:     { kind: 'video', mime: 'video/quicktime', check: isIsoMedia_ },
+  webm:    { kind: 'video', mime: 'video/webm', check: function (b) { return startsWith_(b, 0, [0x1A, 0x45, 0xDF, 0xA3]); } },
   sb3:     { kind: 'project', mime: 'application/x.scratch.sb3', zip: ['project.json'] },
   mblock:  { kind: 'project', mime: 'application/octet-stream', zip: [] },
+  // Cutout Animator (evandevon/cutout-animator): project.json and its pictures
+  // and sounds in assets/, nothing else.
+  cutz:    { kind: 'project', mime: 'application/zip', zip: ['project.json'],
+             only: /^(project\.json|assets\/|assets\/[A-Za-z0-9_-]{1,64}\.(png|jpg|wav|mp3|m4a|ogg|bin))$/ },
+  sjr:     { kind: 'project', mime: 'application/zip', zip: [] },                  // ScratchJr
+  procreate: { kind: 'project', mime: 'application/zip', zip: ['Document.archive'] }, // Procreate
+  llsp3:   { kind: 'project', mime: 'application/zip', zip: ['manifest.json'] },  // LEGO Education SPIKE 3
+  llsp:    { kind: 'project', mime: 'application/zip', zip: ['manifest.json'] },  // LEGO Education SPIKE 2
+  mcworld: { kind: 'project', mime: 'application/zip', zip: ['level.dat'] },      // Minecraft Education world
+  usdz:    { kind: 'project', mime: 'model/vnd.usdz+zip', zip: [] },              // AR models (Reality Composer, Quick Look)
+  hex:     { kind: 'project', mime: 'text/plain', check: isHex_ },                // micro:bit (MakeCode, Python editor)
+  // Frame by Frame (evandevon/frame_by_frame): a project, with its frames,
+  // sounds, backgrounds, reference layers and an optional tutorial.
+  smz:     { kind: 'project', mime: 'application/zip', zip: ['project.json'],
+             only: new RegExp('^(project\\.json|diffref\\.jpg' +
+               '|(frames|assets|audio|backgrounds|reflayers|tutorial|tutorial/attachments)/' +
+               '|frames/frame_\\d+(_base|_ink|_mask|_paint|_thumb)?\\.(png|jpg|webp)' +
+               '|assets/[^/]{1,100}\\.png|backgrounds/[^/]{1,100}\\.jpg' +
+               '|audio/[^/]{1,100}\\.(m4a|mp3|wav|ogg|webm|aac|mp4|flac)' +
+               '|reflayers/[^/]{1,100}\\.(png|webp)' +
+               '|tutorial/(tutorial\\.json|preview\\.gif)|tutorial/attachments/[^/]{1,200})$') },
+  // A zip of pictures only (e.g. Frame by Frame's image sequence): folders and pictures, nothing else.
+  zip:     { kind: 'project', mime: 'application/zip', zip: [], only: /^([^/]+\/)*([^/]+\.(png|jpe?g|gif|webp))?$/i,
+             onlyWhy: 'That zip file has something in it besides pictures, so it can’t be sent. Only zips of pictures can be sent.' },
   stl:     { kind: 'project', mime: 'model/stl', check: isStl_ },
   '3mf':   { kind: 'project', mime: 'model/3mf', zip: ['3d/'] },
   obj:     { kind: 'project', mime: 'model/obj', check: isText_ },
@@ -1095,7 +1123,9 @@ const KIND_ONE = { picture: 'picture', document: 'document', audio: 'recording',
 
 // Inside a zip-based file (Word, Scratch…): never a program, script, web
 // page, macro, or another archive. Office files with macros are refused.
-const ZIP_RISKY = /(\.(exe|dll|com|bat|cmd|scr|cpl|msi|msp|msc|jar|js|jse|mjs|vbs|vbe|wsf|wsh|ps1|psm1|sh|bash|zsh|command|apk|ipa|dmg|pkg|mpkg|deb|rpm|lnk|url|reg|inf|hta|html?|xhtml|svg|php|py|pl|rb|dylib|so|zip|rar|7z|tar|gz)$|\.app\/|vbaproject\.bin$)/i;
+// (SVG pictures are allowed inside: Scratch costumes are SVG, and nothing
+// opens the pictures inside a project as a web page.)
+const ZIP_RISKY = /(\.(exe|dll|com|bat|cmd|scr|cpl|msi|msp|msc|jar|js|jse|mjs|vbs|vbe|wsf|wsh|ps1|psm1|sh|bash|zsh|command|apk|ipa|dmg|pkg|mpkg|deb|rpm|lnk|url|reg|inf|hta|html?|xhtml|php|py|pl|rb|dylib|so|zip|rar|7z|tar|gz)$|\.app\/|vbaproject\.bin$)/i;
 
 /** An iPad with the File drop app asks what it may send. Needs the sending key. */
 function dropInfo_(data) {
@@ -1117,7 +1147,7 @@ function dropSubmit_(data, toolName) {
   const f = data.file;
   if (!f || typeof f !== 'object' || typeof f.base64 !== 'string') return { ok: false, error: 'bad-request' };
   const original = text_(f.name, 120).replace(/[\u0000-\u001f]/g, '') || 'file';
-  const m = original.match(/\.([A-Za-z0-9]{1,8})$/);
+  const m = original.match(/\.([A-Za-z0-9]{1,12})$/);
   const ext = m ? m[1].toLowerCase() : '';
   const type = ext && Object.prototype.hasOwnProperty.call(DROP_TYPES, ext) ? DROP_TYPES[ext] : null;
   if (!type) {
@@ -1170,6 +1200,12 @@ function dropProblem_(bytes, type, ext) {
       ? 'That file has macros in it, so it can’t be sent. Save it without macros and try again.'
       : 'That file has something risky inside it (like a program), so it can’t be sent.';
   }
+  if (names.some(function (n) { return n.charAt(0) === '/' || /(^|\/)\.\.(\/|$)/.test(n) || n.indexOf('\\') >= 0; })) {
+    return 'That file has something risky inside it (like a program), so it can’t be sent.';
+  }
+  if (type.only && !names.every(function (n) { return type.only.test(n); })) {
+    return type.onlyWhy || 'That file has something inside it that a .' + ext + ' file shouldn’t have, so it can’t be sent.';
+  }
   const lower = names.map(function (n) { return n.toLowerCase(); });
   const missing = type.zip.some(function (want) {
     want = want.toLowerCase();
@@ -1209,6 +1245,15 @@ function zipEntries_(b) {
 function isText_(b) {
   for (let i = 0; i < Math.min(b.length, 8192); i++) if ((b[i] & 0xFF) === 0) return false;
   return true;
+}
+
+/** Intel HEX (micro:bit): text, every line a record starting ":". */
+function isHex_(b) {
+  if (!isText_(b)) return false;
+  let text = '';
+  for (let i = 0; i < Math.min(b.length, 4096); i++) text += String.fromCharCode(b[i] & 0xFF);
+  const lines = text.split(/\r?\n/).slice(0, -1).filter(function (l) { return l.length; });
+  return lines.length > 0 && lines.every(function (l) { return /^:[0-9A-Fa-f]+$/.test(l); });
 }
 
 /** MP4, M4V, MOV: an ISO media box at the start ("ftyp", or an older QuickTime box). */

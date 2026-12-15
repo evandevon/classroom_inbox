@@ -5,8 +5,9 @@
 
 export const MB = 1024 * 1024;
 
-/** Pictures the iPad can open: every one is turned into a JPEG before sending. */
-const PICTURE = /^(jpe?g|png|gif|heic|heif|webp|bmp|tiff?|avif)$/;
+/** Pictures the iPad can open: every one is turned into a JPEG before sending.
+ *  (Not GIFs: they're often animations, so they're sent as they are.) */
+const PICTURE = /^(jpe?g|png|heic|heif|webp|bmp|tiff?|avif)$/;
 /** Videos we try to shrink (to MP4) when they're over the limit. */
 const VIDEO = /^(mp4|m4v|mov|webm|3gp)$/;
 
@@ -15,7 +16,7 @@ const PLURAL = { picture: 'pictures', document: 'documents', audio: 'recordings'
 
 /** 'Story.final.DOCX' → 'docx' ('' if there's no ending). */
 export function extOf(name) {
-  const m = String(name || '').match(/\.([A-Za-z0-9]{1,8})$/);
+  const m = String(name || '').match(/\.([A-Za-z0-9]{1,12})$/);
   return m ? m[1].toLowerCase() : '';
 }
 
@@ -55,7 +56,7 @@ export function planFile(file, info) {
   const limitOf = kind => Math.max(0, Number(kinds[kind] && kinds[kind].mb) || 0);
 
   let kind = '';
-  if (PICTURE.test(ext) || (!ext && type.startsWith('image/'))) kind = 'picture';
+  if (PICTURE.test(ext) || (!ext && type.startsWith('image/') && type !== 'image/gif')) kind = 'picture';
   else {
     for (const k of Object.keys(kinds)) if ((kinds[k].types || []).includes(ext)) kind = k;
     if (!kind && (VIDEO.test(ext) || (!ext && type.startsWith('video/')))) kind = 'video';
@@ -67,7 +68,7 @@ export function planFile(file, info) {
   if (!mb) return { action: 'refuse', kind, reason: notTakingMessage(kind) };
   const limit = Math.floor(mb * MB);
   if (!file.size) return { action: 'refuse', kind, reason: 'That file is empty.' };
-  if (kind === 'picture') return { action: 'photo', kind, limit };
+  if (kind === 'picture' && ext !== 'gif') return { action: 'photo', kind, limit };
   const sendable = (kinds[kind].types || []).includes(ext);
   if (kind === 'video' && (file.size > limit || !sendable)) return { action: 'shrink', kind, limit };
   if (file.size > limit) return { action: 'refuse', kind, reason: tooBigMessage(kind, mb) };
