@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; connect-src 'self' https://script.google.com https://script.googleusercontent.com; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'none'; worker-src 'self'; manifest-src 'self'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>File drop</title>
+  <meta name="description" content="Send a file to your teacher.">
+  <meta name="theme-color" content="#0B6149">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="File drop">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="../icons/file-drop.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="../icons/file-drop-180.png">
+  <link rel="stylesheet" href="../css/site.css">
+  <script type="module" src="../js/drop.js"></script>
+  <script src="../js/boot.js"></script>
+</head>
+<body class="join-page drop-page">
+  <header class="appbar">
+    <img src="../icons/file-drop.svg" alt="" width="40" height="40">
+    <div class="title">File drop</div>
+  </header>
+
+  <main id="main">
+    <!-- One card shows at a time; drop.js picks which. -->
+    <section id="v-loading" class="card" aria-live="polite">
+      <p>Getting ready…</p>
+    </section>
+
+    <!-- Once per iPad (usually the teacher): connect to the inbox with a class QR code. -->
+    <section id="v-connect" class="card" hidden aria-labelledby="h-connect">
+      <div class="emoji" aria-hidden="true">📷</div>
+      <h1 id="h-connect" tabindex="-1">Connect this iPad to your teacher</h1>
+      <p>Take a photo of a class QR code from your teacher. You only need to do this once on each iPad.</p>
+      <div class="big-buttons">
+        <label class="btn primary file-btn">
+          <input id="qr-photo" type="file" accept="image/*" capture="environment">
+          Scan class QR code
+        </label>
+      </div>
+      <p id="connect-msg" class="paste-msg" role="alert" hidden></p>
+      <form id="paste-form" class="paste-form" autocomplete="off" novalidate>
+        <label for="paste-link">Or paste a class link</label>
+        <div class="paste-row">
+          <input id="paste-link" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false"
+                 placeholder="https://evandevon.github.io/…">
+          <button class="btn" type="submit">Connect</button>
+        </div>
+      </form>
+      <p class="small">Teachers: any class QR code from your Classroom Inbox sheet works, including ones you already use for PagePal. Files go to <strong>File drops</strong> in your Classroom Inbox folder, not to a class.</p>
+    </section>
+
+    <section id="v-ask" class="card" hidden aria-labelledby="h-ask">
+      <div class="emoji" aria-hidden="true">📨</div>
+      <h1 id="h-ask" tabindex="-1">Connect this iPad to <span class="class-name"></span>?</h1>
+      <p>Only say yes to a QR code your teacher gave you.</p>
+      <div class="big-buttons">
+        <button id="yes" class="btn primary" type="button">Yes, connect</button>
+        <button id="no" class="btn" type="button">No</button>
+      </div>
+    </section>
+
+    <section id="v-working" class="card" hidden aria-live="polite">
+      <p id="working-msg">Connecting to your teacher…</p>
+    </section>
+
+    <section id="v-problem" class="card" hidden aria-labelledby="h-problem">
+      <div class="emoji" aria-hidden="true">⚠️</div>
+      <h1 id="h-problem" tabindex="-1">Can’t send files yet</h1>
+      <p id="problem-msg"></p>
+      <div class="big-buttons">
+        <button id="problem-retry" class="btn primary" type="button">Try again</button>
+      </div>
+    </section>
+
+    <!-- Sending -->
+    <section id="v-send" class="card send-card" hidden aria-labelledby="h-send">
+      <h1 id="h-send" tabindex="-1" class="visually-hidden">Send a file to your teacher</h1>
+      <form id="send-form" novalidate>
+        <label for="student">Your name</label>
+        <input id="student" type="text" maxlength="40" autocomplete="off" autocapitalize="words" spellcheck="false"
+               aria-describedby="name-msg" enterkeyhint="done">
+        <p id="name-msg" class="paste-msg" role="alert" hidden></p>
+
+        <div id="inbox-pick" hidden>
+          <label for="inbox">Send to</label>
+          <select id="inbox"></select>
+        </div>
+
+        <div class="big-buttons">
+          <label class="btn file-btn" id="add-label">
+            <input id="files" type="file" multiple>
+            <span id="add-text">Choose files</span>
+          </label>
+        </div>
+
+        <ul id="file-list" class="file-list" aria-label="Files to send"></ul>
+
+        <div class="big-buttons">
+          <button id="send" class="btn primary" type="submit" disabled>Send to my teacher</button>
+          <button id="next" class="btn primary" type="button" hidden>Next person</button>
+        </div>
+        <p id="send-msg" class="send-msg" role="status" aria-live="polite"></p>
+      </form>
+
+      <details class="what-goes">
+        <summary>What can I send?</summary>
+        <ul id="what-list"></ul>
+        <p class="small">Photos are sent as JPEG pictures. Videos that are too big are made smaller on this iPad first.</p>
+      </details>
+      <p class="small"><button id="reconnect" class="linkish" type="button">Teacher: connect this iPad with a different class QR code</button></p>
+    </section>
+  </main>
+</body>
+</html>

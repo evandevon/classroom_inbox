@@ -20,6 +20,14 @@ export const KNOWN_TOOLS = {
     where: 'Word Helper submissions › Class',
     connect: 'Settings › Add a class',
   },
+  'file-drop': {
+    name: 'File drop',
+    url: new URL('../drop/', import.meta.url).href,
+    icon: new URL('../icons/file-drop.svg', import.meta.url).href,
+    what: 'Any file (photos, documents, videos, projects): students type their name and send. No classes.',
+    where: 'File drops › Date',
+    connect: 'Scan class QR code',
+  },
 };
 
 /** Known tools first (in table order), then any others the inbox accepts. */

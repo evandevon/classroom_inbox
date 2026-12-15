@@ -222,7 +222,7 @@ test('setup says exactly how to switch on the Sheets API', () => {
 
 test('GET reply still says PagePal Inbox and lists the tools', () => {
   const env = ready();
-  assert.deepEqual(env.get(), { ok: true, app: 'PagePal Inbox', name: 'Classroom Inbox', version: 8, tools: ['pagepal', 'word-helper'], paused: false });
+  assert.deepEqual(env.get(), { ok: true, app: 'PagePal Inbox', name: 'Classroom Inbox', version: 8, tools: ['pagepal', 'word-helper', 'file-drop'], paused: false });
 });
 
 test('the web app address is the one the teacher pastes into Settings, made plain; Google’s test address is never used', () => {
@@ -300,7 +300,8 @@ test('work goes to the class’s group: its own folder and spreadsheets inside C
   // The Tools tab lists the group, with its count.
   const home = toolsTab(env).text().slice(FIRST - 1);
   assert.deepEqual(home.map(r => [r[0], r[1], r[4]]), [
-    ['(no group)', 'PagePal', 0], ['(no group)', 'Word Helper', 0], ['2027', 'PagePal', 0], ['2027', 'Word Helper', 1]]);
+    ['(no group)', 'PagePal', 0], ['(no group)', 'Word Helper', 0], ['(no group)', 'File drop', 0],
+    ['2027', 'PagePal', 0], ['2027', 'Word Helper', 1]], 'File drop has no classes, so groups don’t get one');
   // Moving the class to another group sends new work there; renaming keeps its ID.
   const tab = classesTab(env);
   tab.put(FIRST + 1, 2, '2028'); tab.put(FIRST + 1, 1, '5/6 Lee'); fresh(env);
@@ -879,4 +880,166 @@ test('asks Google for only the narrow permissions, and no outside connections', 
   const code = readFileSync(new URL('../apps-script/Classroom-Inbox.gs', import.meta.url), 'utf8')
     .replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
   assert.doesNotMatch(code, /UrlFetchApp|getOAuthToken|DriveApp\.|SpreadsheetApp\.openBy/);
+});
+
+// ── File drop ──────────────────────────────────────────
+
+/** A zip file holding these names (stored, empty entries: enough for the checks). */
+function zip(names) {
+  const locals = [], centrals = [];
+  let offset = 0;
+  for (const name of names) {
+    const n = Buffer.from(name, 'utf8');
+    const local = Buffer.alloc(30 + n.length);
+    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(n.length, 26); n.copy(local, 30);
+    const central = Buffer.alloc(46 + n.length);
+    central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(n.length, 28); central.writeUInt32LE(offset, 42); n.copy(central, 46);
+    locals.push(local); centrals.push(central);
+    offset += local.length;
+  }
+  const cd = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(names.length, 8); end.writeUInt16LE(names.length, 10);
+  end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, cd, end]).toString('base64');
+}
+const DOCX = zip(['[Content_Types].xml', '_rels/.rels', 'word/document.xml']);
+const MP4 = Buffer.from([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0, 0, 0, 0]).toString('base64');
+
+const drop = (env, name, base64, extra = {}) =>
+  env.post({ action: 'submit', tool: 'file-drop', secret: key(env), student: 'Mia S', file: { name, base64 }, device: 'ipad-test-1234', ...extra });
+const dropSheet = env => rowsOf(env, 'FD_SHEET_ID');
+
+test('File drop: no class needed; files go to File drops › date, with a row', () => {
+  const env = ready();
+  const res = drop(env, 'My photo.jpg', JPEG, { convertedFrom: 'HEIC' });
+  assert.deepEqual(res, { ok: true, kind: 'picture' });
+  const file = [...env.google.files.values()].find(f => f.name.endsWith('.jpg'));
+  assert.match(file.name, /^Mia S – My photo – \d{4}-\d\d-\d\d \d{4}\.jpg$/);
+  const day = env.google.files.get(file.parents[0]);
+  assert.match(day.name, /^\d{4}-\d\d-\d\d$/);
+  assert.deepEqual(day.parents, [env.store.get('FD_FOLDER_ID')]);
+  const top = env.google.files.get(env.store.get('FD_FOLDER_ID'));
+  assert.equal(top.name, 'File drops');
+  assert.deepEqual(top.parents, [env.store.get('TOP_FOLDER_ID')]);
+  const rows = dropSheet(env);
+  assert.deepEqual(rows[0], ['Received', 'Student', 'File name', 'Kind', 'Size (MB)', 'File', 'Notes']);
+  assert.deepEqual(rows[1].slice(1, 6), ['Mia S', 'My photo.jpg', 'Picture', 0, 'Open file']);
+  assert.equal(rows[1][6], 'Changed to JPG on the iPad (was .heic).');
+  // Same day, same folder.
+  assert.equal(drop(env, 'Story.docx', DOCX).ok, true);
+  const docx = [...env.google.files.values()].find(f => f.name.endsWith('.docx'));
+  assert.equal(docx.parents[0], day.id);
+  assert.equal(toolsTab(env).text().slice(FIRST - 1).find(r => r[1] === 'File drop')[4], 2);
+});
+
+test('File drop: each allowed kind is checked by its contents', () => {
+  const env = ready();
+  const ok = [
+    ['a.pdf', PDF], ['b.docx', DOCX], ['c.xlsx', zip(['[Content_Types].xml', 'xl/workbook.xml'])],
+    ['d.pptx', zip(['[Content_Types].xml', 'ppt/presentation.xml'])], ['e.pages', zip(['Index/Document.iwa'])],
+    ['f.txt', b64('hello')], ['g.csv', b64('a,b\n1,2')], ['h.rtf', b64('{\\rtf1 hi}')],
+    ['i.mp4', MP4], ['j.MOV', MP4], ['k.m4a', MP4], ['l.sb3', zip(['project.json', 'abc.svg'.replace('.svg', '.png')])],
+    ['m.stl', b64('solid cube\nendsolid')], ['n.3mf', zip(['[Content_Types].xml', '3D/3dmodel.model'])], ['o.obj', b64('v 0 0 0')],
+  ];
+  for (const [name, data] of ok) assert.equal(drop(env, name, data).ok, true, name);
+  const binStl = Buffer.alloc(84 + 50 * 2); binStl.writeUInt32LE(2, 80);
+  assert.equal(drop(env, 'p.stl', binStl.toString('base64')).ok, true, 'binary STL');
+
+  const refused = (name, data) => {
+    const r = drop(env, name, data);
+    assert.equal(r.ok, false, name);
+    assert.equal(r.error, 'refused', name);
+    return r.reason;
+  };
+  assert.equal(refused('photo.jpg', PDF), 'That file isn’t really a .jpg file, so it can’t be sent.');
+  assert.match(refused('report.pdf', DOCX), /isn’t really a \.pdf/);
+  assert.match(refused('notes.docx', zip(['word/document.xml'])), /isn’t really a \.docx/, 'zip without the Office parts');
+  assert.match(refused('notes.docx', b64('plain text')), /isn’t really a \.docx/);
+  assert.match(refused('game.sb3', zip(['sprite.png'])), /isn’t really a \.sb3/);
+  assert.match(refused('x.txt', Buffer.from([0x4d, 0x5a, 0, 0, 3]).toString('base64')), /isn’t really a \.txt/, 'a program renamed .txt');
+  assert.match(refused('x.stl', Buffer.alloc(100).toString('base64')), /isn’t really a \.stl/);
+  assert.equal(refused('virus.exe', MP4), 'Files ending in .exe can’t be sent.');
+  for (const name of ['page.html', 'logo.svg', 'run.js', 'a.zip', 'macro.docm', 'old.doc', 'app.ipa']) refused(name, DOCX);
+  assert.match(refused('README', b64('hi')), /doesn’t end in a type/);
+  assert.match(refused('macro.docx', zip(['[Content_Types].xml', 'word/document.xml', 'word/vbaProject.bin'])), /has macros/);
+  assert.match(refused('sneaky.docx', zip(['[Content_Types].xml', 'word/document.xml', 'word/media/setup.exe'])), /something risky inside/);
+  assert.match(refused('sneaky.sb3', zip(['project.json', 'inner.zip'])), /something risky inside/);
+  assert.match(refused('mac.key', zip(['Index/Document.iwa', 'Tool.app/Contents/Info.plist'])), /something risky inside/);
+  assert.equal(refused('empty.pdf', ''), 'That file is empty.');
+  assert.equal(dropSheet(env).length, 1 + ok.length + 1, 'no rows for refused files');
+});
+
+test('File drop: size limits per kind come from the Settings tab (0 = not taken), never above the ceiling', () => {
+  const env = ready();
+  const tab = settingsTab(env);
+  const row = label => tab.rowOf(label);
+  assert.equal(tab.get(row('Web app address'), 2).v, 'https://script.google.com/macros/s/TEST/exec', 'the address stays put');
+  assert.deepEqual(['pictures', 'documents', 'audio', 'videos', 'projects'].map(k => tab.get(row(`File drop: ${k} (MB)`), 2).v), [10, 10, 10, 25, 10]);
+  const info = env.post({ action: 'drop-info', secret: key(env) });
+  assert.equal(info.ok, true);
+  assert.equal(info.maxMb, 25);
+  assert.equal(info.kinds.video.mb, 25);
+  assert.ok(info.kinds.document.types.includes('docx') && !info.kinds.document.types.includes('exe'));
+  assert.deepEqual(env.post({ action: 'drop-info', secret: 'nope' }), { ok: false, error: 'wrong-code' });
+
+  tab.put(row('File drop: pictures (MB)'), 2, 1);
+  tab.put(row('File drop: videos (MB)'), 2, 0);
+  tab.put(row('File drop: documents (MB)'), 2, 99);
+  fresh(env);
+  const big = Buffer.alloc(1024 * 1024 + 1); Buffer.from([0xff, 0xd8, 0xff]).copy(big);
+  assert.equal(drop(env, 'big.jpg', big.toString('base64')).reason, 'That picture is bigger than 1 MB, the most your teacher takes.');
+  assert.equal(drop(env, 'clip.mp4', MP4).reason, 'Your teacher isn’t taking videos right now.');
+  const s = env.run('settings_(true)');
+  assert.equal(s.drop.document, 10, 'over the ceiling: the default');
+  assert.match(tab.get(row('File drop: documents (MB)'), 5).v, /from 0 to 25/);
+  tab.put(row('File drop: pictures (MB)'), 2, 2.5); fresh(env);
+  assert.equal(drop(env, 'big.jpg', big.toString('base64')).ok, true, 'decimals are fine');
+  env.setup();
+  assert.equal(tab.get(row('File drop: pictures (MB)'), 2).v, 2.5, 'setup keeps the values');
+  assert.equal(tab.get(row('File drop: videos (MB)'), 2).v, 0);
+});
+
+test('File drop: a sheet set up before update 5 uses the default sizes until Set up runs', () => {
+  const env = ready();
+  const tab = settingsTab(env);
+  const r = tab.rowOf('File drop: pictures (MB)');
+  for (let i = 0; i < 5; i++) { tab.put(r + i, 1, ''); tab.put(r + i, 2, ''); }
+  fresh(env);
+  assert.deepEqual(JSON.parse(JSON.stringify(env.run('settings_(true)').drop)), { picture: 10, document: 10, audio: 10, video: 25, project: 10 });
+  assert.equal(drop(env, 'a.jpg', JPEG).ok, true);
+});
+
+test('File drop: existing iPads and class codes keep working; limits, pause and the key still apply', () => {
+  const env = ready();
+  const k = key(env);
+  env.setup();
+  assert.equal(key(env), k, 'Set up or update keeps the sending key, so joined iPads keep working');
+  assert.deepEqual(drop(env, 'a.pdf', PDF, { secret: 'x'.repeat(24) }), { ok: false, error: 'wrong-code' });
+  assert.deepEqual(env.post({ action: 'submit', tool: 'file-drop', secret: k, student: 'A' }), { ok: false, error: 'bad-request' });
+  assert.equal(send(env).ok, true, 'Word Helper still needs and uses its class');
+  const tab = settingsTab(env);
+  tab.put(tab.rowOf('Sends per iPad per day'), 2, 2); fresh(env);
+  assert.equal(drop(env, 'a.pdf', PDF).ok, true);
+  assert.equal(drop(env, 'b.pdf', PDF).ok, true);
+  assert.deepEqual(drop(env, 'c.pdf', PDF), { ok: false, error: 'limit' }, 'two a day for this iPad');
+  tab.put(FIRST, 2, 'Paused'); fresh(env);
+  assert.equal(drop(env, 'd.pdf', PDF).error, 'paused');
+  assert.equal(env.post({ action: 'drop-info', secret: k }).error, 'paused');
+});
+
+test('File drop: names and text are stored safely', () => {
+  const env = ready();
+  assert.equal(drop(env, '=HYPERLINK("x").pdf', PDF, { student: '+Bad/Name' }).ok, true);
+  const row = sheetFile(env, 'FD_SHEET_ID').sheets[0].rows[1].values;
+  assert.ok(row.every(c => !c.userEnteredValue || !('formulaValue' in c.userEnteredValue)));
+  assert.equal(cellText(row[2]).charAt(0), '⁠');
+  const file = [...env.google.files.values()].find(f => f.name.endsWith('.pdf'));
+  assert.ok(!file.name.includes('/'), file.name);
+});
+
+test('File drop: settings cached by the previous update (no sizes) are read again, not trusted', () => {
+  const env = ready();
+  env.cache.set('settings', JSON.stringify({ paused: false, problems: [], sendsPerDay: 400, sendsPerDevice: 30, joinsPerDay: 100 }));
+  assert.equal(drop(env, 'a.pdf', PDF).ok, true);
 });

@@ -1,0 +1,425 @@
+// File drop: a student types their name, picks files, and sends them to the
+// teacher's Classroom Inbox (File drops › date). No class, no sign-in.
+//
+// The iPad needs the inbox's sending key, which it gets by joining with any
+// class QR code, the same codes PagePal uses. In Safari, an iPad that joined
+// on the join page (or in PagePal in Safari) is already connected: same
+// website, same storage. Added to the Home Screen, File drop keeps its own
+// storage, so it's connected once there with "Scan class QR code".
+//
+// Every picture becomes a JPEG; a video over the teacher's limit is shrunk
+// first (video-shrink.js); everything else is sent as it is. The inbox checks
+// each file again and says if it's refused, and why.
+
+import { decodeTeacher, isExpired, teacherCodeFrom } from './links.js';
+import { joinInbox, readMemberships, saveMembership, postJson, inboxError, SETTINGS_KEY } from './inbox.js';
+import { deviceId } from './classes.js';
+import { planFile, tidyName, sizeText, inboxesIn, extOf, tooBigMessage } from './drop-files.js';
+import { photoToJpeg } from './photo.js';
+import { shrinkVideo, ShrinkError } from './video-shrink.js';
+import { readQrPhoto } from './qr-photo.js';
+
+window.__inboxReady = true;
+const $ = sel => document.querySelector(sel);
+
+function show(id) {
+  document.querySelectorAll('main > section').forEach(s => { s.hidden = s.id !== id; });
+  const h = $('#' + id + ' h1');
+  if (h && id !== 'v-send') h.focus({ preventScroll: true });
+}
+
+// ── Connecting (once per iPad) ─────────────────────────
+
+let joining = null;
+
+function connectMessage(text) {
+  $('#connect-msg').textContent = text;
+  $('#connect-msg').hidden = !text;
+}
+
+function codeFromText(text) {
+  const raw = String(text || '').trim();
+  for (const m of raw.match(/https?:\/\/[^\s<>"']+/gi) || []) {
+    const c = teacherCodeFrom(m.replace(/[).,;!?]+$/, ''));
+    if (c) return c;
+  }
+  return /^[\w-]{20,}$/.test(raw) ? raw : null;
+}
+
+function tryCode(text) {
+  const code = codeFromText(text);
+  const found = code ? decodeTeacher(code) : null;
+  if (!found) return connectMessage('That isn’t a class QR code or link. Use one from your teacher’s Classroom Inbox sheet.');
+  if (!found.join || isExpired(found)) return connectMessage('That class QR code has expired. Ask your teacher for a new one.');
+  connectMessage('');
+  joining = found;
+  document.querySelectorAll('.class-name').forEach(el => { el.textContent = found.name; });
+  show('v-ask');
+}
+
+async function connect() {
+  $('#working-msg').textContent = 'Connecting to your teacher…';
+  show('v-working');
+  const r = await joinInbox(joining.url, joining.join);
+  if (!r.ok || !r.key || !r.scope) {
+    show('v-connect');
+    return connectMessage(r.error === 'expired-join' ? 'That class QR code has expired. Ask your teacher for a new one.'
+      : inboxError(r.ok ? 'bad-reply' : r.error));
+  }
+  const saved = saveMembership({ url: joining.url, secret: String(r.key), scope: String(r.scope),
+    label: String(r.label || joining.name), classes: Array.isArray(r.classes) ? r.classes : [] });
+  if (!saved) {
+    show('v-connect');
+    return connectMessage('This iPad won’t let the page save the connection. If Private Browsing is on, turn it off and try again.');
+  }
+  infoCache.clear();
+  start();
+}
+
+$('#qr-photo').addEventListener('change', async e => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  connectMessage('');
+  $('#working-msg').textContent = 'Reading the QR code…';
+  show('v-working');
+  let text = null;
+  try { text = await readQrPhoto(file); } catch { text = null; }
+  show('v-connect');
+  if (!text) return connectMessage('Couldn’t find a QR code in that photo. Hold the iPad closer so the code fills most of the picture, and try again.');
+  tryCode(text);
+});
+$('#paste-form').addEventListener('submit', e => {
+  e.preventDefault();
+  const text = $('#paste-link').value;
+  if (!text.trim()) return connectMessage('Paste the class link your teacher shared first.');
+  $('#paste-link').value = '';
+  tryCode(text);
+});
+$('#yes').addEventListener('click', connect);
+$('#no').addEventListener('click', () => { joining = null; show('v-connect'); });
+$('#reconnect').addEventListener('click', () => { connectMessage(''); show('v-connect'); });
+
+// ── Which inbox, and what it takes ─────────────────────
+
+const infoCache = new Map(); // url → {at, info}
+let inboxes = [];
+
+function currentInbox() {
+  return inboxes[Number($('#inbox').value) || 0] || inboxes[0] || null;
+}
+
+/** The inbox's drop-info: {ok, info} or {ok: false, error}. Asked again after a minute. */
+async function dropInfo(inbox, force = false) {
+  const hit = infoCache.get(inbox.url);
+  if (!force && hit && Date.now() - hit.at < 60000) return { ok: true, info: hit.info };
+  const r = await postJson(inbox.url, { action: 'drop-info', secret: inbox.secret });
+  if (r.ok && r.kinds) {
+    infoCache.set(inbox.url, { at: Date.now(), info: r });
+    return { ok: true, info: r };
+  }
+  return { ok: false, error: r.error || 'bad-reply' };
+}
+
+/** The teacher disconnected every iPad: forget this inbox's connection. */
+function markStale(url) {
+  try {
+    const s = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {};
+    (s.memberships || []).forEach(m => { if (m.url === url) m.stale = true; });
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(s));
+  } catch { /* storage blocked */ }
+}
+
+function problemFor(error) {
+  if (error === 'bad-request') return 'Your teacher’s Classroom Inbox needs a quick update before it can take files. Tell your teacher.';
+  return inboxError(error);
+}
+
+const KIND_LINES = {
+  picture: 'Photos and pictures',
+  document: 'Documents: PDF, Word, Excel, PowerPoint, Pages, Keynote, Numbers, text',
+  audio: 'Recordings: MP3, M4A, WAV',
+  video: 'Videos: MP4, MOV',
+  project: 'Projects: Scratch, mBlock, 3D models (STL, 3MF, OBJ)',
+};
+
+function showWhatGoes(info) {
+  const ul = $('#what-list');
+  ul.innerHTML = '';
+  Object.keys(KIND_LINES).forEach(k => {
+    const mb = info.kinds[k] ? Number(info.kinds[k].mb) : 0;
+    const li = document.createElement('li');
+    li.textContent = mb ? `${KIND_LINES[k]} (up to ${mb} MB)` : `${KIND_LINES[k]}: not at the moment`;
+    ul.append(li);
+  });
+}
+
+async function start() {
+  inboxes = inboxesIn(readMemberships());
+  if (!inboxes.length) { show('v-connect'); return; }
+  const pick = $('#inbox');
+  pick.innerHTML = '';
+  inboxes.forEach((x, i) => {
+    const o = document.createElement('option');
+    o.value = String(i);
+    o.textContent = x.labels.join(', ');
+    pick.append(o);
+  });
+  $('#inbox-pick').hidden = inboxes.length < 2;
+  await checkInbox();
+}
+
+async function checkInbox() {
+  const inbox = currentInbox();
+  $('#working-msg').textContent = 'Checking your teacher’s inbox…';
+  show('v-working');
+  const r = await dropInfo(inbox, true);
+  if (!r.ok) {
+    if (r.error === 'wrong-code') {
+      markStale(inbox.url);
+      connectMessage('This iPad has been disconnected from your teacher’s inbox. Scan a new class QR code.');
+      return start();
+    }
+    $('#problem-msg').textContent = problemFor(r.error);
+    show('v-problem');
+    return;
+  }
+  showWhatGoes(r.info);
+  show('v-send');
+}
+$('#problem-retry').addEventListener('click', () => start());
+$('#inbox').addEventListener('change', () => checkInbox());
+
+// ── Picking and sending files ──────────────────────────
+
+let items = [];     // {file, li, state: 'ready'|'working'|'sent'|'refused'|'failed', abort?}
+let busy = false;
+
+function nameMessage(text) {
+  $('#name-msg').textContent = text;
+  $('#name-msg').hidden = !text;
+}
+
+function setState(item, text, cls = '') {
+  item.li.className = 'file-item' + (cls ? ' ' + cls : '');
+  item.li.querySelector('.f-state').textContent = text;
+}
+
+function setProgress(item, value) {
+  let bar = item.li.querySelector('progress');
+  if (value === null) { if (bar) bar.remove(); return; }
+  if (!bar) {
+    bar = document.createElement('progress');
+    bar.max = 1;
+    bar.setAttribute('aria-label', 'Progress for ' + item.file.name);
+    item.li.append(bar);
+  }
+  if (value === undefined) bar.removeAttribute('value'); else bar.value = value;
+}
+
+function setButton(item, label, onClick) {
+  const old = item.li.querySelector('.btn');
+  if (old) old.remove();
+  if (!label) return;
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'btn';
+  b.textContent = label;
+  b.setAttribute('aria-label', label + ': ' + item.file.name);
+  b.addEventListener('click', onClick);
+  item.li.querySelector('.f-name').after(b);
+}
+
+function refreshButtons() {
+  const waiting = items.filter(i => i.state === 'ready').length;
+  $('#send').disabled = busy || !waiting;
+  $('#send').textContent = waiting > 1 ? `Send ${waiting} files to my teacher` : 'Send to my teacher';
+  $('#add-text').textContent = items.length ? 'Choose more files' : 'Choose files';
+  $('#files').disabled = busy;
+  $('#add-label').classList.toggle('disabled', busy);
+  const done = items.length && items.every(i => i.state !== 'ready' && i.state !== 'working');
+  $('#next').hidden = busy || !done;
+  $('#send').hidden = !busy && !!done;
+}
+
+function addFiles(files) {
+  [...files].forEach(file => {
+    const li = document.createElement('li');
+    li.className = 'file-item';
+    const name = document.createElement('span');
+    name.className = 'f-name';
+    name.textContent = file.name;
+    const state = document.createElement('span');
+    state.className = 'f-state';
+    li.append(name, state);
+    $('#file-list').append(li);
+    const item = { file, li, state: 'ready' };
+    items.push(item);
+    setState(item, sizeText(file.size) + ' · ready to send');
+    setButton(item, 'Remove', () => {
+      items = items.filter(x => x !== item);
+      li.remove();
+      refreshButtons();
+    });
+  });
+  $('#send-msg').textContent = '';
+  refreshButtons();
+}
+
+$('#files').addEventListener('change', e => {
+  addFiles(e.target.files);
+  e.target.value = '';
+});
+
+function base64Of(blob) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).replace(/^data:[^,]*,/, ''));
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(blob);
+  });
+}
+
+const SHRINK_WORDS = {
+  unsupported: 'This video is too big, and this iPad can’t make videos smaller. Ask your teacher, or record a shorter video.',
+  'too-long': 'This video is too long to send. Record a shorter one (about 2 minutes or less is safest).',
+  'still-too-big': 'This video couldn’t be made small enough. Record a shorter one.',
+  'cant-open': 'This iPad couldn’t open that video to make it smaller.',
+  cancelled: 'Stopped. Nothing was sent.',
+};
+
+let wakeLock = null;
+async function keepAwake(on) {
+  try {
+    if (on && !wakeLock && navigator.wakeLock) wakeLock = await navigator.wakeLock.request('screen');
+    if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
+  } catch { wakeLock = null; }
+}
+
+/** Get one file ready and send it. Sets item.state. */
+async function sendOne(item, student, inbox, info) {
+  item.state = 'working';
+  setButton(item, null);
+  const plan = planFile(item.file, info);
+  if (plan.action === 'refuse') { item.state = 'refused'; return setState(item, '✗ ' + plan.reason, 'bad'); }
+
+  let file = item.file;
+  const extra = {};
+  try {
+    if (plan.action === 'photo') {
+      setState(item, 'Getting the picture ready…');
+      setProgress(item, undefined);
+      file = await photoToJpeg(item.file, plan.limit);
+      const was = extOf(item.file.name);
+      if (was && was !== 'jpg' && was !== 'jpeg') extra.convertedFrom = was;
+    } else if (plan.action === 'shrink') {
+      const ctl = new AbortController();
+      setState(item, `Making the video smaller (it’s ${sizeText(item.file.size)})… Keep this page open.`);
+      setProgress(item, 0);
+      setButton(item, 'Stop', () => ctl.abort());
+      await keepAwake(true);
+      try {
+        file = await shrinkVideo(item.file, plan.limit, { signal: ctl.signal, onProgress: p => setProgress(item, p) });
+      } finally {
+        setButton(item, null);
+        await keepAwake(false);
+      }
+      extra.shrunkFrom = item.file.size;
+      const was = extOf(item.file.name);
+      if (was && was !== 'mp4') extra.convertedFrom = was;
+    }
+  } catch (err) {
+    setProgress(item, null);
+    item.state = 'refused';
+    const why = err instanceof ShrinkError ? SHRINK_WORDS[err.reason]
+      : err && err.message === 'too-big' ? tooBigMessage('picture', info.kinds.picture.mb)
+        : 'This iPad couldn’t open that picture. Try taking a screenshot of it and sending that.';
+    return setState(item, '✗ ' + why, 'bad');
+  }
+
+  setState(item, `Sending (${sizeText(file.size)})…`);
+  setProgress(item, undefined);
+  let r;
+  try {
+    r = await postJson(inbox.url, {
+      action: 'submit', tool: 'file-drop', secret: inbox.secret, student,
+      file: { name: file.name, base64: await base64Of(file) },
+      device: deviceId(), sentAt: new Date().toISOString(), ...extra,
+    });
+  } catch {
+    r = { ok: false, error: 'network' };
+  }
+  setProgress(item, null);
+  if (r.ok) { item.state = 'sent'; return setState(item, '✓ Sent to your teacher', 'ok'); }
+  if (r.error === 'refused') { item.state = 'refused'; return setState(item, '✗ ' + (r.reason || 'Your teacher’s inbox didn’t take this file.'), 'bad'); }
+  if (r.error === 'wrong-code') markStale(inbox.url);
+  item.state = 'failed';
+  setState(item, '✗ ' + problemFor(r.error), 'bad');
+  setButton(item, 'Try again', () => {
+    item.state = 'ready';
+    setState(item, sizeText(item.file.size) + ' · ready to send');
+    setButton(item, null);
+    refreshButtons();
+  });
+}
+
+$('#send-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  if (busy) return;
+  const student = tidyName($('#student').value);
+  if (!student) {
+    nameMessage('Type your name first, so your teacher knows who sent it.');
+    $('#student').focus();
+    return;
+  }
+  nameMessage('');
+  $('#student').value = student;
+  const inbox = currentInbox();
+  busy = true;
+  refreshButtons();
+  $('#send-msg').textContent = 'Sending…';
+  const r = await dropInfo(inbox);
+  if (!r.ok) {
+    busy = false;
+    $('#send-msg').textContent = problemFor(r.error);
+    if (r.error === 'wrong-code') { markStale(inbox.url); start(); }
+    refreshButtons();
+    return;
+  }
+  for (const item of items.filter(i => i.state === 'ready')) {
+    await sendOne(item, student, inbox, r.info);
+  }
+  busy = false;
+  const sent = items.filter(i => i.state === 'sent').length;
+  const notSent = items.length - sent;
+  $('#send-msg').textContent = !notSent ? (sent === 1 ? 'Done! Your file was sent.' : `Done! All ${sent} files were sent.`)
+    : sent ? `${sent} sent, ${notSent} not sent. Check the red ones.` : 'Nothing was sent. Check the red messages.';
+  refreshButtons();
+  if (!notSent) $('#next').focus();
+});
+
+$('#student').addEventListener('input', () => nameMessage(''));
+
+$('#next').addEventListener('click', () => {
+  items = [];
+  $('#file-list').innerHTML = '';
+  $('#student').value = '';
+  $('#send-msg').textContent = '';
+  refreshButtons();
+  $('#student').focus();
+});
+
+window.addEventListener('beforeunload', e => {
+  if (busy) { e.preventDefault(); e.returnValue = ''; }
+});
+
+// A class link opened in File drop itself (…/drop/?teacher=…): connect with it.
+const params = new URLSearchParams(location.search);
+const linkCode = params.get('teacher');
+if (linkCode !== null) {
+  history.replaceState(null, '', location.pathname + location.hash);
+  start().then(() => tryCode(linkCode));
+} else {
+  start();
+}
+refreshButtons();

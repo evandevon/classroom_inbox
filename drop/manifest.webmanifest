@@ -1,0 +1,14 @@
+{
+  "name": "File drop",
+  "short_name": "File drop",
+  "description": "Send a file to your teacher.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#F5F7FA",
+  "theme_color": "#0B6149",
+  "icons": [
+    { "src": "../icons/file-drop-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "../icons/file-drop-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
