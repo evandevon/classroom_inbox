@@ -7,31 +7,37 @@ import { planFile, planShrink, extOf, renameTo, tidyName, sizeText, inboxesIn, M
 
 // What the inbox says it takes (as dropInfo_ replies, with the default sizes).
 const INFO = { kinds: {
-  picture: { mb: 10, types: ['jpg', 'jpeg'] },
+  picture: { mb: 10, types: ['jpg', 'jpeg', 'gif'] },
   document: { mb: 10, types: ['pdf', 'docx', 'xlsx', 'pptx', 'pages', 'key', 'numbers', 'rtf', 'txt', 'csv'] },
   audio: { mb: 10, types: ['mp3', 'm4a', 'wav'] },
-  video: { mb: 25, types: ['mp4', 'm4v', 'mov'] },
-  project: { mb: 10, types: ['sb3', 'mblock', 'stl', '3mf', 'obj'] },
+  video: { mb: 25, types: ['mp4', 'm4v', 'mov', 'webm'] },
+  project: { mb: 10, types: ['sb3', 'mblock', 'cutz', 'sjr', 'procreate', 'llsp3', 'llsp', 'mcworld', 'usdz', 'hex', 'smz', 'zip', 'stl', '3mf', 'obj'] },
 } };
 const f = (name, size = 1000, type = '') => ({ name, size, type });
 
 test('every picture becomes a JPEG, whatever it started as', () => {
-  for (const name of ['IMG_1.HEIC', 'a.png', 'b.jpg', 'c.gif', 'd.webp', 'e.heif']) {
+  for (const name of ['IMG_1.HEIC', 'a.png', 'b.jpg', 'd.webp', 'e.heif']) {
     assert.deepEqual(planFile(f(name), INFO), { action: 'photo', kind: 'picture', limit: 10 * MB }, name);
   }
   assert.equal(planFile(f('image', 1000, 'image/heic'), INFO).action, 'photo', 'no ending, but a picture type');
   assert.equal(planFile(f('huge.heic', 80 * MB), INFO).action, 'photo', 'shrunk to fit, not refused');
+  assert.deepEqual(planFile(f('walk cycle.gif', 2 * MB), INFO), { action: 'send', kind: 'picture', limit: 10 * MB }, 'GIFs (animations) go as they are');
+  assert.equal(planFile(f('long.gif', 12 * MB), INFO).reason, 'That picture is bigger than 10 MB, the most your teacher takes.');
 });
 
 test('videos: sent as they are when they fit, shrunk when they don’t', () => {
   assert.equal(planFile(f('clip.mov', 20 * MB), INFO).action, 'send');
   assert.deepEqual(planFile(f('clip.MOV', 300 * MB), INFO), { action: 'shrink', kind: 'video', limit: 25 * MB });
-  assert.equal(planFile(f('clip.webm', 1 * MB), INFO).action, 'shrink', 'not a type the inbox takes: made into MP4');
+  assert.equal(planFile(f('clip.webm', 1 * MB), INFO).action, 'send', 'WebM (Frame by Frame on older browsers) goes as it is');
+  assert.equal(planFile(f('clip.3gp', 1 * MB), INFO).action, 'shrink', 'not a type the inbox takes: made into MP4');
 });
 
 test('other files: sent if allowed and small enough; otherwise a reason', () => {
   assert.deepEqual(planFile(f('Story.docx'), INFO), { action: 'send', kind: 'document', limit: 10 * MB });
   assert.equal(planFile(f('game.sb3'), INFO).kind, 'project');
+  assert.deepEqual(planFile(f('My story_2026-12-15_1402.cutz'), INFO), { action: 'send', kind: 'project', limit: 10 * MB });
+  assert.equal(planFile(f('Claymation.smz'), INFO).action, 'send');
+  assert.equal(planFile(f('frames.zip'), INFO).action, 'send', 'the inbox checks it holds only pictures');
   assert.equal(planFile(f('report.pdf', 11 * MB), INFO).reason, 'That document is bigger than 10 MB, the most your teacher takes.');
   assert.equal(planFile(f('setup.exe'), INFO).reason, 'Files ending in .exe can’t be sent.');
   assert.equal(planFile(f('macro.docm'), INFO).reason, 'Files ending in .docm can’t be sent.');

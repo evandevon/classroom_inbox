@@ -23,11 +23,11 @@ export async function standInInbox(page, opts = {}) {
     drops: [],      // File drop sends that arrived
     refuse: '',     // File drop: refuse every file with this reason
     dropKinds: opts.dropKinds || {
-      picture: { mb: 10, types: ['jpg', 'jpeg'] },
+      picture: { mb: 10, types: ['jpg', 'jpeg', 'gif'] },
       document: { mb: 10, types: ['pdf', 'docx', 'xlsx', 'pptx', 'pages', 'key', 'numbers', 'rtf', 'txt', 'csv'] },
       audio: { mb: 10, types: ['mp3', 'm4a', 'wav'] },
-      video: { mb: 25, types: ['mp4', 'm4v', 'mov'] },
-      project: { mb: 10, types: ['sb3', 'mblock', 'stl', '3mf', 'obj'] },
+      video: { mb: 25, types: ['mp4', 'm4v', 'mov', 'webm'] },
+      project: { mb: 10, types: ['sb3', 'mblock', 'cutz', 'sjr', 'procreate', 'llsp3', 'llsp', 'mcworld', 'usdz', 'hex', 'smz', 'zip', 'stl', '3mf', 'obj'] },
     },
     down: false,
     key: KEY,

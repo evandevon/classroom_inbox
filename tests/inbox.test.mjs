@@ -1043,3 +1043,56 @@ test('File drop: settings cached by the previous update (no sizes) are read agai
   env.cache.set('settings', JSON.stringify({ paused: false, problems: [], sendsPerDay: 400, sendsPerDevice: 30, joinsPerDay: 100 }));
   assert.equal(drop(env, 'a.pdf', PDF).ok, true);
 });
+
+test('File drop: app project files (update 6), each checked inside', () => {
+  const env = ready();
+  const CUTZ = readFileSync(new URL('./fixtures/sample.cutz', import.meta.url)).toString('base64');
+  const hex = b64(':020000040000FA\n:1000000000400020ED000000DD000000E1000000D7\n:00000001FF\n');
+  const ok = [
+    ['My story_2026-12-15_1402.cutz', CUTZ],
+    ['Cat game.sb3', zip(['project.json', 'b7853f557e4426412e64bb3da6531a99.svg', '83a9787d4cb6f3b7632b4ddfebf74367.wav'])],
+    ['Story.sjr', zip(['data.json', 'thumbnails/a.png'])],
+    ['Dragon.procreate', zip(['Document.archive', 'QuickLook/Thumbnail.png', 'abc/1~1.chunk'])],
+    ['Robot.llsp3', zip(['manifest.json', 'icon.svg', 'scratch.sb3'])],
+    ['Town.mcworld', zip(['level.dat', 'levelname.txt', 'db/000005.ldb'])],
+    ['Volcano.usdz', zip(['Volcano.usdc', '0/texture.png'])],
+    ['Pet.hex', hex],
+  ];
+  for (const [name, data] of ok) assert.deepEqual(drop(env, name, data), { ok: true, kind: 'project' }, name);
+
+  const reason = (name, data) => drop(env, name, data).reason;
+  // .cutz: only Cutout Animator's own parts
+  assert.equal(reason('a.cutz', zip(['project.json', 'assets/', 'assets/k3x9a2bq.png', 'notes.txt'])),
+    'That file has something inside it that a .cutz file shouldn’t have, so it can’t be sent.');
+  assert.match(reason('a.cutz', zip(['project.json', 'assets/run.js'])), /something risky inside/);
+  assert.match(reason('a.cutz', zip(['project.json', 'assets/../x.png'])), /something risky inside/, 'no paths that climb out');
+  assert.match(reason('a.cutz', zip(['assets/k3x9a2bq.png'])), /isn’t really a \.cutz/, 'no project.json');
+  assert.match(reason('a.cutz', PDF), /isn’t really a \.cutz/);
+  // the others
+  assert.match(reason('world.mcworld', zip(['level.dat', 'behavior_packs/bp/scripts/main.js'])), /something risky inside/);
+  assert.match(reason('page.sb3', zip(['project.json', 'index.html'])), /something risky inside/);
+  assert.match(reason('x.procreate', zip(['other.bin'])), /isn’t really a \.procreate/);
+  assert.match(reason('x.hex', b64('#!/bin/sh\nrm -rf /\n')), /isn’t really a \.hex/);
+  assert.match(reason('x.llsp3', zip(['scratch.sb3', 'inner.zip'])), /something risky inside/);
+});
+
+test('File drop: Frame by Frame files (projects, image sequences, GIFs, WebM)', () => {
+  const env = ready();
+  const fx = name => readFileSync(new URL('./fixtures/' + name, import.meta.url)).toString('base64');
+  assert.deepEqual(drop(env, 'Claymation.smz', fx('sample.smz')), { ok: true, kind: 'project' });
+  assert.deepEqual(drop(env, 'frames.zip', fx('frames.zip')), { ok: true, kind: 'project' });
+  assert.deepEqual(drop(env, 'walk cycle.gif', b64('GIF89a\u0001\u0000')), { ok: true, kind: 'picture' });
+  assert.deepEqual(drop(env, 'export.webm', Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81]).toString('base64')), { ok: true, kind: 'video' });
+  assert.ok([...env.google.files.values()].some(f => f.name.endsWith('.gif')), 'kept as a GIF');
+
+  const reason = (name, data) => drop(env, name, data).reason;
+  assert.equal(reason('frames.zip', zip(['frames/frame_001.png', 'notes.txt'])),
+    'That zip file has something in it besides pictures, so it can’t be sent. Only zips of pictures can be sent.');
+  assert.match(reason('frames.zip', zip(['frames/frame_001.png', 'setup.exe'])), /something risky inside/);
+  assert.match(reason('frames.zip', zip(['../../frame.png'])), /something risky inside/, 'no paths that climb out');
+  assert.match(reason('a.smz', zip(['project.json', 'frames/frame_000.jpg', 'extra/stuff.bin'])), /a \.smz file shouldn’t have/);
+  assert.match(reason('a.smz', zip(['project.json', 'tutorial/attachments/run.bat'])), /something risky inside/);
+  assert.match(reason('a.smz', zip(['frames/frame_000.jpg'])), /isn’t really a \.smz/);
+  assert.match(reason('a.gif', PDF), /isn’t really a \.gif/);
+  assert.match(reason('a.webm', MP4), /isn’t really a \.webm/);
+});

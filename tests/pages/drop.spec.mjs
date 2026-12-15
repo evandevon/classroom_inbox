@@ -184,7 +184,7 @@ test('“What can I send?” follows the teacher’s Settings tab', async ({ pag
   await openDrop(page);
   await page.getByText('What can I send?').click();
   await expect(page.locator('#what-list')).toContainText('Documents: PDF, Word, Excel, PowerPoint, Pages, Keynote, Numbers, text (up to 10 MB)');
-  await expect(page.locator('#what-list')).toContainText('Videos: MP4, MOV: not at the moment');
+  await expect(page.locator('#what-list')).toContainText('Videos: MP4, MOV, WebM: not at the moment');
 });
 
 test('a video over the limit is shrunk to an MP4 that fits (where the browser can make H.264)', async ({ page }) => {
@@ -244,4 +244,31 @@ test('the security policy blocks nothing File drop needs, and it can be driven b
     const box = await b.boundingBox();
     expect(box.height).toBeGreaterThanOrEqual(44);
   }
+});
+
+test('a Cutout Animator project (.cutz) is sent as it is', async ({ page }) => {
+  const inbox = await standInInbox(page, { tools: FILE_DROP, joins: {} });
+  await openDrop(page);
+  await page.getByLabel('Your name').fill('Zoe');
+  await pick(page, [{ name: 'Test story_2026-12-15_1402.cutz', mimeType: 'application/zip', buffer: fixture('sample.cutz') }]);
+  await sendButton(page).click();
+  await expect(page.locator('.file-item')).toContainText('✓ Sent');
+  expect(Buffer.from(inbox.drops[0].file.base64, 'base64').equals(fixture('sample.cutz'))).toBe(true);
+});
+
+test('Frame by Frame files: a project, an image sequence and an animated GIF go as they are', async ({ page }) => {
+  const inbox = await standInInbox(page, { tools: FILE_DROP, joins: {} });
+  await openDrop(page);
+  await page.getByLabel('Your name').fill('Zoe');
+  const gif = Buffer.from('GIF89a\u0001\u0000\u0001\u0000\u0000\u0000\u0000;', 'latin1');
+  await pick(page, [
+    { name: 'Claymation.smz', mimeType: 'application/zip', buffer: fixture('sample.smz') },
+    { name: 'frames.zip', mimeType: 'application/zip', buffer: fixture('frames.zip') },
+    { name: 'walk cycle.gif', mimeType: 'image/gif', buffer: gif },
+  ]);
+  await sendButton(page).click();
+  await expect(page.locator('#send-msg')).toHaveText('Done! All 3 files were sent.');
+  expect(inbox.drops.map(d => d.file.name)).toEqual(['Claymation.smz', 'frames.zip', 'walk cycle.gif']);
+  expect(Buffer.from(inbox.drops[2].file.base64, 'base64').equals(gif)).toBe(true);
+  expect(inbox.drops[2].convertedFrom).toBeUndefined();
 });
