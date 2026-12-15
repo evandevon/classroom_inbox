@@ -19,6 +19,7 @@ async function openDrop(page, settings = { memberships: [MEMBER] }) {
 }
 
 const pick = (page, files) => page.locator('#files').setInputFiles(files);
+const chooseClass = (page, name = 'Mr Evans 3/4B') => page.getByLabel('Your class').selectOption({ label: name });
 const sendButton = page => page.getByRole('button', { name: /^Send/ });
 
 test('a connected iPad: name, choose a file, send; then the next person starts fresh', async ({ page }) => {
@@ -26,6 +27,7 @@ test('a connected iPad: name, choose a file, send; then the next person starts f
   await openDrop(page);
   await expect(page.getByLabel('Your name')).toBeVisible();
   await expect(sendButton(page)).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Next person' })).toBeHidden();
 
   await pick(page, [{ name: 'Fractions.pdf', mimeType: 'application/pdf', buffer: PDF }]);
   await expect(page.locator('.file-item')).toContainText('Fractions.pdf');
@@ -34,15 +36,18 @@ test('a connected iPad: name, choose a file, send; then the next person starts f
   expect(inbox.drops).toHaveLength(0);
 
   await page.getByLabel('Your name').fill('  Mia   S ');
+
+  await chooseClass(page);
   await sendButton(page).click();
   await expect(page.locator('.file-item')).toContainText('✓ Sent to your teacher');
   await expect(page.locator('#send-msg')).toHaveText('Done! Your file was sent.');
+  await expect(sendButton(page)).toBeHidden();
   expect(inbox.drops).toHaveLength(1);
   const d = inbox.drops[0];
   expect(d).toMatchObject({ action: 'submit', tool: 'file-drop', secret: KEY, student: 'Mia S', file: { name: 'Fractions.pdf' } });
   expect(Buffer.from(d.file.base64, 'base64').equals(PDF)).toBe(true);
   expect(d.device).toMatch(/^ipad-/);
-  expect(d.classId).toBeUndefined();
+  expect(d.classId).toBe('c00000001');
   const post = inbox.requests.filter(r => r.method === 'POST').at(-1);
   expect(post.contentType || '').not.toContain('application/json'); // no pre-flight
 
@@ -56,6 +61,7 @@ test('photos become JPEGs (turned the right way up, details left out)', async ({
   const inbox = await standInInbox(page, { tools: FILE_DROP, joins: {} });
   await openDrop(page);
   await page.getByLabel('Your name').fill('Sam');
+  await chooseClass(page);
   await pick(page, [{ name: 'Drawing.png', mimeType: 'image/png', buffer: fixture('photo.png') }]);
   await sendButton(page).click();
   await expect(page.locator('.file-item')).toContainText('✓ Sent');
@@ -80,6 +86,7 @@ test('a picture over the limit is made smaller until it fits', async ({ page }) 
   inbox.dropKinds.picture.mb = 0.25;
   await page.reload(); // File drop asks the inbox again on opening
   await page.getByLabel('Your name').fill('Sam');
+  await chooseClass(page);
   await pick(page, [{ name: 'noise.png', mimeType: 'image/png', buffer: Buffer.from(noisy, 'base64') }]);
   await sendButton(page).click();
   await expect(page.locator('.file-item')).toContainText('✓ Sent');
@@ -91,6 +98,7 @@ test('files that can’t go say why, straight away; others in the same batch sti
   inbox.dropKinds.document.mb = 0.00001;
   await openDrop(page);
   await page.getByLabel('Your name').fill('Ava');
+  await chooseClass(page);
   await pick(page, [
     { name: 'setup.exe', mimeType: 'application/octet-stream', buffer: Buffer.from('MZ') },
     { name: 'big.pdf', mimeType: 'application/pdf', buffer: PDF },
@@ -111,6 +119,7 @@ test('the inbox’s own refusal reason is shown', async ({ page }) => {
   inbox.refuse = 'That file has macros in it, so it can’t be sent. Save it without macros and try again.';
   await openDrop(page);
   await page.getByLabel('Your name').fill('Ava');
+  await chooseClass(page);
   await pick(page, [{ name: 'Budget.xlsx', mimeType: 'application/octet-stream', buffer: Buffer.from('PK\u0003\u0004') }]);
   await sendButton(page).click();
   await expect(page.locator('.file-item')).toContainText('✗ That file has macros in it');
@@ -120,6 +129,7 @@ test('no wifi: a kind message, and Try again sends it', async ({ page }) => {
   const inbox = await standInInbox(page, { tools: FILE_DROP, joins: {} });
   await openDrop(page);
   await page.getByLabel('Your name').fill('Ava');
+  await chooseClass(page);
   await pick(page, [{ name: 'a.pdf', mimeType: 'application/pdf', buffer: PDF }]);
   await page.evaluate(() => {}); // drop-info is cached from opening
   inbox.down = true;
@@ -194,6 +204,7 @@ test('a video over the limit is shrunk to an MP4 that fits (where the browser ca
   const canH264 = await page.evaluate(async () => typeof VideoEncoder !== 'undefined'
     && (await VideoEncoder.isConfigSupported({ codec: 'avc1.42001f', width: 640, height: 360 })).supported);
   await page.getByLabel('Your name').fill('Leo');
+  await chooseClass(page);
   await pick(page, [{ name: 'Experiment.mov', mimeType: 'video/quicktime', buffer: fixture('clip.mov') }]);
   await sendButton(page).click();
   if (!canH264) {
@@ -215,6 +226,7 @@ test('a video that fits is sent as it is', async ({ page }) => {
   const inbox = await standInInbox(page, { tools: FILE_DROP, joins: {} });
   await openDrop(page);
   await page.getByLabel('Your name').fill('Leo');
+  await chooseClass(page);
   await pick(page, [{ name: 'Tall.mp4', mimeType: 'video/mp4', buffer: fixture('portrait.mp4') }]);
   await sendButton(page).click();
   await expect(page.locator('.file-item')).toContainText('✓ Sent');
@@ -232,6 +244,7 @@ test('the security policy blocks nothing File drop needs, and it can be driven b
   inbox.dropKinds.video.mb = 0.15;
   await openDrop(page);
   await page.getByLabel('Your name').fill('Kai');
+  await chooseClass(page);
   await pick(page, [
     { name: 'a.png', mimeType: 'image/png', buffer: fixture('photo.png') },
     { name: 'b.mov', mimeType: 'video/quicktime', buffer: fixture('clip.mov') },
@@ -250,6 +263,7 @@ test('a Cutout Animator project (.cutz) is sent as it is', async ({ page }) => {
   const inbox = await standInInbox(page, { tools: FILE_DROP, joins: {} });
   await openDrop(page);
   await page.getByLabel('Your name').fill('Zoe');
+  await chooseClass(page);
   await pick(page, [{ name: 'Test story_2026-12-15_1402.cutz', mimeType: 'application/zip', buffer: fixture('sample.cutz') }]);
   await sendButton(page).click();
   await expect(page.locator('.file-item')).toContainText('✓ Sent');
@@ -260,6 +274,7 @@ test('Frame by Frame files: a project, an image sequence and an animated GIF go 
   const inbox = await standInInbox(page, { tools: FILE_DROP, joins: {} });
   await openDrop(page);
   await page.getByLabel('Your name').fill('Zoe');
+  await chooseClass(page);
   const gif = Buffer.from('GIF89a\u0001\u0000\u0001\u0000\u0000\u0000\u0000;', 'latin1');
   await pick(page, [
     { name: 'Claymation.smz', mimeType: 'application/zip', buffer: fixture('sample.smz') },
@@ -271,4 +286,54 @@ test('Frame by Frame files: a project, an image sequence and an animated GIF go 
   expect(inbox.drops.map(d => d.file.name)).toEqual(['Claymation.smz', 'frames.zip', 'walk cycle.gif']);
   expect(Buffer.from(inbox.drops[2].file.base64, 'base64').equals(gif)).toBe(true);
   expect(inbox.drops[2].convertedFrom).toBeUndefined();
+});
+
+test('the student chooses their class; the class goes with the file, and stays for the next person', async ({ page }) => {
+  const inbox = await standInInbox(page, { tools: FILE_DROP, joins: {} });
+  await openDrop(page);
+  const pickClass = page.getByLabel('Your class');
+  await expect(pickClass.locator('option')).toHaveText(['Choose your class', 'Art', 'Mr Evans 3/4B', 'Ms K 5/6']);
+  await expect(pickClass).toHaveValue('');
+  await page.getByLabel('Your name').fill('Mia');
+  await pick(page, [{ name: 'a.pdf', mimeType: 'application/pdf', buffer: PDF }]);
+  await sendButton(page).click();
+  await expect(page.locator('#class-msg')).toHaveText('Choose your class, so your work goes to the right teacher.');
+  await expect(pickClass).toBeFocused();
+  expect(inbox.drops).toHaveLength(0);
+  await chooseClass(page, 'Ms K 5/6');
+  await sendButton(page).click();
+  await expect(page.locator('.file-item')).toContainText('✓ Sent');
+  expect(inbox.drops[0]).toMatchObject({ classId: 'c00000002', className: 'Ms K 5/6', student: 'Mia' });
+  await page.getByRole('button', { name: 'Next person' }).click();
+  await expect(page.getByLabel('Your name')).toHaveValue('');
+  await expect(pickClass.locator('option:checked')).toHaveText('Ms K 5/6');
+});
+
+test('a class code for one class: that class is chosen already', async ({ page }) => {
+  await standInInbox(page, { tools: FILE_DROP, joins: {} });
+  await openDrop(page, { memberships: [{ ...MEMBER, scope: 'class:c00000003', label: 'Art', classes: [{ id: 'c00000003', name: 'Art' }] }] });
+  await expect(page.getByLabel('Your class').locator('option:checked')).toHaveText('Art');
+});
+
+test('a class removed from the teacher’s list: told to choose again, and the list is fetched again', async ({ page }) => {
+  const inbox = await standInInbox(page, { tools: FILE_DROP, joins: {} });
+  await openDrop(page);
+  await page.getByLabel('Your name').fill('Mia');
+  await chooseClass(page, 'Art');
+  await pick(page, [{ name: 'a.pdf', mimeType: 'application/pdf', buffer: PDF }]);
+  inbox.classes = inbox.classes.filter(c => c.name !== 'Art');
+  await page.route(INBOX_URL + '**', async (route, req) => {
+    const body = JSON.parse(req.postData() || '{}');
+    if (body.action === 'submit') return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'no-class' }) });
+    return route.fallback();
+  });
+  await sendButton(page).click();
+  await expect(page.locator('.file-item')).toContainText('Your class isn’t on your teacher’s list any more. Choose your class again.');
+  await expect(page.getByLabel('Your class').locator('option')).toHaveText(['Choose your class', 'Mr Evans 3/4B', 'Ms K 5/6']);
+});
+
+test('no classes in the teacher’s list yet: a clear message', async ({ page }) => {
+  await standInInbox(page, { tools: FILE_DROP, joins: {}, classes: [] });
+  await openDrop(page);
+  await expect(page.locator('#problem-msg')).toHaveText('Your teacher hasn’t added any classes yet. Tell your teacher.');
 });

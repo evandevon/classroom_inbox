@@ -50,7 +50,7 @@
           <button class="btn" type="submit">Connect</button>
         </div>
       </form>
-      <p class="small">Teachers: any class QR code from your Classroom Inbox sheet works, including ones you already use for PagePal. Files go to <strong>File drops</strong> in your Classroom Inbox folder, not to a class.</p>
+      <p class="small">Teachers: any class QR code from your Classroom Inbox sheet works, including ones you already use for PagePal. Students choose their class, from your Classes tab, and files go to <strong>File drops › Class</strong> in your Classroom Inbox folder.</p>
     </section>
 
     <section id="v-ask" class="card" hidden aria-labelledby="h-ask">
@@ -85,10 +85,9 @@
                aria-describedby="name-msg" enterkeyhint="done">
         <p id="name-msg" class="paste-msg" role="alert" hidden></p>
 
-        <div id="inbox-pick" hidden>
-          <label for="inbox">Send to</label>
-          <select id="inbox"></select>
-        </div>
+        <label for="class">Your class</label>
+        <select id="class" aria-describedby="class-msg"></select>
+        <p id="class-msg" class="paste-msg" role="alert" hidden></p>
 
         <div class="big-buttons">
           <label class="btn file-btn" id="add-label">

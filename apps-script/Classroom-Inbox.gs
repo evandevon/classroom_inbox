@@ -1,5 +1,5 @@
 /**
- * Classroom Inbox (version 8, update 6)
+ * Classroom Inbox (version 8, update 7)
  * Receives work that students send from PagePal, Word Helper, File drop and
  * other Classroom Inbox tools, into your own Google Drive:
  *
@@ -7,8 +7,8 @@
  *     PagePal submissions/        ← classes with no group: a spreadsheet,
  *       Class/Worksheet/…pdf        and PDFs by class, then worksheet
  *     Word Helper submissions/
- *     File drops/                 ← File drop: any allowed file, by date
- *       2026-12-03/…                (no classes; one spreadsheet)
+ *     File drops/                 ← File drop: any allowed file, by class
+ *       Class/2026-12-03/…          then date
  *     2027/                       ← a group (from the Classes tab): its own
  *       PagePal submissions/        spreadsheets and folders, kept apart
  *       Word Helper submissions/
@@ -56,7 +56,7 @@
  */
 
 const VERSION = 8;
-const UPDATE = 6; // small fixes within a version; shown by Show status
+const UPDATE = 7; // small fixes within a version; shown by Show status
 const TOP_FOLDER_NAME = 'Classroom Inbox';
 const OLD_TAB_NAME = 'Submissions';              // PagePal's tab in this sheet, versions 1–4
 const OLD_TAB_RENAME = 'PagePal (before v5)';
@@ -186,16 +186,16 @@ const TOOLS = {
       ];
     },
   },
-  // Any allowed file, no class: File drops › date. Its own path through
-  // dropSubmit_ (it doesn't use slots or subFolders), and only in the main
-  // folders, never a group's.
+  // Any allowed file: File drops › Class › Date. Its own path through
+  // dropSubmit_ (it doesn't use slots or subFolders). Update 5 and 6 had no
+  // classes and kept their spreadsheet in FD_SHEET_ID; update 7 starts a new
+  // one (FD2_…) with a Class column, and renames the old one (oldDropSheet_).
   'file-drop': {
     name: 'File drop',
     folder: 'File drops',
-    where: 'File drops › Date',
-    noClass: true,
-    folderProp: 'FD_FOLDER_ID', subsProp: 'FD_SUBFOLDERS', sheetProp: 'FD_SHEET_ID', tabProp: 'FD_SHEET_TAB',
-    headers: ['Received', 'Student', 'File name', 'Kind', 'Size (MB)', 'File', 'Notes'],
+    where: 'File drops › Class › Date',
+    folderProp: 'FD_FOLDER_ID', subsProp: 'FD_SUBFOLDERS', sheetProp: 'FD2_SHEET_ID', tabProp: 'FD2_SHEET_TAB',
+    headers: ['Received', 'Student', 'Class', 'File name', 'Kind', 'Size (MB)', 'File', 'Notes'],
     files: [],
   },
 };
@@ -319,6 +319,7 @@ function setup() {
       withLock_(function () { return toolSheet_('', tool, ''); });
     });
     moveOldRows_(notes);
+    withLock_(oldDropSheet_);
     writeClassesTab_(seed);
     const list = withLock_(syncClasses_);
     forgetClasses_();
@@ -1000,10 +1001,10 @@ function submit_(data) {
   const toolName = data.tool === undefined ? 'pagepal' : String(data.tool);
   const t = toolOf_(toolName);
   if (!t) return { ok: false, error: 'bad-request' };
-  if (t.noClass) return dropSubmit_(data, toolName);
   const classId = String(data.classId || '');
   const cls = withLock_(function () { return classes_().filter(function (c) { return c.id === classId; })[0] || null; });
   if (!cls) return { ok: false, error: 'no-class' };
+  if (toolName === 'file-drop') return dropSubmit_(data, toolName, cls);
   const limited = withLock_(function () { return sendLimit_(data.device); });
   if (limited) { noteLimit_(limited); return { ok: false, error: 'limit' }; }
 
@@ -1055,7 +1056,7 @@ function addRow_(gk, tool, groupName, row) {
 }
 
 // ── File drop ──────────────────────────────────────────
-// A student types their name and sends one file; there are no classes. Only
+// A student types their name, chooses their class and sends one file. Only
 // the file endings in DROP_TYPES are taken, each checked by its contents, up
 // to the size the Settings tab gives its kind. A refused file gets
 // {ok: false, error: 'refused', reason}: the reason is shown to the student.
@@ -1139,10 +1140,11 @@ function dropInfo_(data) {
 }
 
 /**
- * A file from the File drop app: {student, file: {name, base64}, device,
- * shrunkFrom?, convertedFrom?}. Saved in File drops › date, with a row.
+ * A file from the File drop app: {student, classId, file: {name, base64},
+ * device, shrunkFrom?, convertedFrom?}. Saved in the class's group's
+ * File drops › Class › date, with a row.
  */
-function dropSubmit_(data, toolName) {
+function dropSubmit_(data, toolName, cls) {
   const refuse = function (reason) { return { ok: false, error: 'refused', reason: reason }; };
   const f = data.file;
   if (!f || typeof f !== 'object' || typeof f.base64 !== 'string') return { ok: false, error: 'bad-request' };
@@ -1175,7 +1177,8 @@ function dropSubmit_(data, toolName) {
   const received = Utilities.formatDate(now, tz, 'yyyy-MM-dd HH:mm');
   const day = Utilities.formatDate(now, tz, 'yyyy-MM-dd');
   const stamp = Utilities.formatDate(now, tz, 'yyyy-MM-dd HHmm');
-  const folderId = withLock_(function () { return subFolderId_('', toolName, '', [day]); });
+  withLock_(oldDropSheet_);
+  const folderId = withLock_(function () { return subFolderId_(cls.gk, toolName, cls.group, [safeName_(cls.name) || 'Class', day]); });
   const name = [label, original.replace(/\.[^.]*$/, '') || 'file', stamp].map(safeName_).join(' – ') + '.' + ext;
   const link = driveUpload_(Utilities.newBlob(bytes, type.mime, name), folderId);
 
@@ -1184,9 +1187,27 @@ function dropSubmit_(data, toolName) {
   if (was) notes.push('Changed to ' + ext.toUpperCase() + ' on the iPad (was .' + was + ').');
   const shrunk = Number(data.shrunkFrom);
   if (isFinite(shrunk) && shrunk > bytes.length) notes.push('Shrunk on the iPad from ' + mb_(shrunk) + ' MB.');
-  addRow_('', toolName, '', [received, label, original, KIND_NAMES[type.kind], mb_(bytes.length), { link: link, label: 'Open file' }, notes.join(' ')]);
-  try { withLock_(function () { recordArrival_('', toolName, '', received); }); } catch (err) { /* the row is safe; the count can wait */ }
+  addRow_(cls.gk, toolName, cls.group, [received, label, cls.name, original, KIND_NAMES[type.kind], mb_(bytes.length), { link: link, label: 'Open file' }, notes.join(' ')]);
+  try { withLock_(function () { recordArrival_(cls.gk, toolName, cls.group, received); }); } catch (err) { /* the row is safe; the count can wait */ }
   return { ok: true, kind: type.kind };
+}
+
+/**
+ * Updates 5 and 6 kept File drop's spreadsheet (no Class column) in
+ * FD_SHEET_ID. Rename it "File drops (before classes)", where it stays with
+ * its rows, and let toolSheet_ make the new one. Run by setup and before a drop.
+ */
+function oldDropSheet_() {
+  const props = PropertiesService.getScriptProperties();
+  const old = props.getProperty('FD_SHEET_ID');
+  if (!old) return;
+  try {
+    api_(function () { return Drive.Files.update({ name: 'File drops (before classes)' }, old, null, { fields: 'id' }); });
+  } catch (err) {
+    if (!/Google error (403|404)/.test(err.message)) throw err; // a hiccup: try again next time
+  }
+  props.deleteProperty('FD_SHEET_ID');
+  props.deleteProperty('FD_SHEET_TAB');
 }
 
 /** Why these bytes aren't a real .ext file, or '' if they are. */
